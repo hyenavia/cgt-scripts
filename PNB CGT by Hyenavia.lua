@@ -53,6 +53,7 @@ local Cfg = {
 
   -- Auto Convert ("off" | "wl" | "dl" | "bgl_tax")
   ConvertMode      = "wl",
+  MaxWLGems        = 1000000, -- 0 = unlimited
   TriggerDLGems    = 200000,
   TriggerBGLGems   = 22000000,
 
@@ -162,8 +163,10 @@ local S = {
 
   firstEmpty           = nil,
   lastEmpty            = 0,
-  needReassert         = false,
-  lastReassert         = -1e9,
+  intentOffUntil       = 0,
+  cheatReenableAt      = 0,
+  cheatRecoverTry      = 0,
+  lastCheatOnAt        = 0,
 
   wrenchFor            = nil,
   wrenchTry            = 0,
@@ -171,9 +174,6 @@ local S = {
 
   lastSuck             = -1e9,
   suckBase             = 0,
-  lastDDChk            = -1e9,
-  lastDDForce          = 0,
-  lastGemObjs          = 0,
   lastConvert          = 0,
   lastBankDep          = 0,
   donoCooldown         = 0,
@@ -752,6 +752,7 @@ local function normalizeCfg()
   Cfg.DelayTake       = clamp(toint(Cfg.DelayTake), 200, 10000)
   Cfg.DonoTriggerBGL  = clamp(toint(Cfg.DonoTriggerBGL), 1, 240)
   Cfg.DonoAmount      = clamp(toint(Cfg.DonoAmount), 0, 240)
+  Cfg.MaxWLGems       = math.max(0, toint(Cfg.MaxWLGems))
   Cfg.WebhookInterval = clamp(toint(Cfg.WebhookInterval), 15, 3600)
   Cfg.WorldConsume    = tostring(Cfg.WorldConsume or ""):gsub("%s+", ""):upper()
   Cfg.DonoWorld       = tostring(Cfg.DonoWorld or ""):gsub("%s+", ""):upper()
@@ -1026,7 +1027,19 @@ local EVENT_ICONS = {
   ["DISCONNECTED"]         = EMOJI.load,
   ["RECONNECTED"]          = EMOJI.checkmark,
   ["MAGPLANT EMPTY"]       = EMOJI.magplant,
+  ["CHEATS DISABLED"]      = EMOJI.warn,
   ["TEST ALERT"]           = EMOJI.wrench,
+}
+
+local EVENT_PING = {
+  ["MAGPLANT EMPTY"]       = true,
+  ["CHEATS DISABLED"]      = true,
+  ["DONATION ERROR"]       = true,
+  ["DONATION FAILED"]      = true,
+  ["CONSUMABLE MISSING"]   = true,
+  ["LOW CONSUMABLE STOCK"] = true,
+  ["KICK COOLDOWN"]        = true,
+  ["DISCONNECTED"]         = true,
 }
 
 local DOT     = " \u{00B7} "
@@ -1287,13 +1300,14 @@ function WH.sendEvent(title, desc, color, syncVerbose)
     return false
   end
   local did = tostring(Cfg.DiscordID or ""):gsub("%D", "")
-  local mention = (did ~= "") and ("<@" .. did .. ">") or ""
   local titleStr = tostring(title or "EVENT")
+  local isAlert = (EVENT_PING[titleStr] == true)
+  local mention = (did ~= "" and isAlert) and ("<@" .. did .. ">") or ""
   local icon = EVENT_ICONS[titleStr] or EMOJI.warn
   local wn = (S.worldName ~= "" and S.worldName) or (worldInfo(false) and worldInfo(false).name or "Lobby")
 
   local embed = {
-    author = { name = APP.name .. DOT .. "Event Alert" },
+    author = { name = APP.name .. DOT .. (isAlert and "Event Alert" or "Event Log") },
     title = icon .. " " .. titleStr,
     description = WH.quoteLines(desc),
     color = tonumber(color) or 15774258,
@@ -1308,10 +1322,9 @@ function WH.sendEvent(title, desc, color, syncVerbose)
   local iso = utcIsoNow()
   if iso then embed.timestamp = iso end
 
-  local body = Json.encode({
-    content = mention,
-    embeds = { embed },
-  }, false)
+  local payloadTbl = { embeds = { embed } }
+  if mention ~= "" then payloadTbl.content = mention end
+  local body = Json.encode(payloadTbl, false)
 
   if not syncVerbose and HAS_RUNTHREAD then
     local queued = RunThread(function()
@@ -1572,6 +1585,8 @@ end
 
 function Act.cheatOn()
   if not S.running then return end
+  S.lastCheatOnAt = nowMs()
+  S.cheatReenableAt = 0
   suppressProfile(3500)
   SendPacket(2, "action|dialog_return\ndialog_name|cheats\n" ..
     "check_autofarm|1\ncheck_bfg|1\n" ..
@@ -1582,11 +1597,13 @@ function Act.cheatOn()
 end
 
 function Act.cheatOff()
+  S.intentOffUntil = nowMs() + 4000
+  S.cheatReenableAt = 0
   suppressProfile(3500)
   SendPacket(2, "action|dialog_return\ndialog_name|cheats\n" ..
     "check_autofarm|0\ncheck_bfg|0\n" ..
     "check_autobuff|0\ncheck_autoremote|0\n" ..
-    "check_gems|" .. (Cfg.NoGemsDrop and 1 or 0) .. "\n" ..
+    "check_gems|0\n" ..
     "check_lonely|0\ncheck_ignoreo|0\ncheck_ignoref|0")
 end
 
@@ -1621,20 +1638,6 @@ function Act.suckBGems(force)
   SendPacket(2, "action|dialog_return\ndialog_name|popup\n" ..
     (nid and ("netID|" .. nid .. "|\n") or "") .. "buttonClicked|bgem_suckall\n")
   say("`2Suck BGems (" .. (known and fmtNum(cnt) or "timer") .. ")")
-end
-
-function Act.dontDropGuard()
-  if not Cfg.NoGemsDrop or not inWorld() then return end
-  local t = nowMs()
-  if (t - S.lastDDChk) < 15000 then return end
-  S.lastDDChk = t
-  local total = objCount(S.bGemID) + objCount(S.pGemID) + objCount(S.iGemID) + objCount(112)
-  local grew = S.lastGemObjs > 0 and total > S.lastGemObjs
-  S.lastGemObjs = total
-  if grew or (t - S.lastDDForce) >= 300000 then
-    S.lastDDForce = t
-    Act.cheatOn()
-  end
 end
 
 function Act.bankDeposit(amt)
@@ -1680,7 +1683,8 @@ function Act.autoConvert()
   end
 
   if Cfg.ConvertMode == "wl" then
-    if gems >= 20000 and gems < 1000000 and wl < 100 then
+    local underCap = (Cfg.MaxWLGems <= 0) or (gems < Cfg.MaxWLGems)
+    if gems >= 20000 and underCap and wl < 100 then
       SendPacket(2, "action|buy\nitem|buy_worldlockpack")
     end
   elseif Cfg.ConvertMode == "dl" then
@@ -1716,6 +1720,7 @@ function Act.putBGL(manual)
 
   if not same and not Act.joinWorld(tw, 7000) then
     WH.sendEvent("DONATION ERROR", "Failed to join **" .. tw .. "**.", 15158332)
+    if S.running then S.pendingOn, S.cheatOn = true, false end
     return false
   end
 
@@ -1750,6 +1755,7 @@ function Act.putBGL(manual)
   if not same and S.worldName ~= "" and S.running then
     Act.joinWorld(S.worldName, 7000)
   end
+  if S.running then S.pendingOn, S.cheatOn = true, false end
   return true
 end
 
@@ -1823,6 +1829,7 @@ function Act.takeConsumables()
   end
 
   if not same and S.worldName ~= "" and S.running then Act.joinWorld(S.worldName, 7000) end
+  if S.running then S.pendingOn, S.cheatOn = true, false end
   return true
 end
 
@@ -1926,6 +1933,15 @@ local function onVariant(var)
       S.kickTimes[#S.kickTimes + 1] = nowSec()
       S.getRemote = false
       S.joinReq = true
+    elseif low:find("cheat enabled: auto-bfg", 1, true) or low:find("cheat enabled: autofarm", 1, true) then
+      S.cheatRecoverTry = 0
+    elseif S.running and S.phase == "PNB Active" and nowMs() > S.intentOffUntil
+        and (low:find("cheat disabled: auto-bfg", 1, true)
+          or low:find("cheat disabled: autofarm", 1, true)
+          or low:find("cheater mod removed", 1, true)) then
+      if S.cheatReenableAt == 0 and (nowMs() - S.lastCheatOnAt) >= 3000 then
+        S.cheatReenableAt = nowMs() + 2500
+      end
     elseif (low:find("kit", 1, true) and (low:find("level", 1, true) or low:find("unlock", 1, true) or low:find("leveled", 1, true)))
         or low:find("new kit", 1, true) then
       S.kitLvlUp = true
@@ -1954,7 +1970,6 @@ local function onVariant(var)
         local t = nowMs()
         S.lastEmpty = t
         if not S.firstEmpty then S.firstEmpty = t end
-        S.needReassert = true
       else
         S.getRemote = false
       end
@@ -2190,6 +2205,7 @@ function UIApp.build()
         value = CONVERT_INDEX[Cfg.ConvertMode] or 2,
       })
       Bound["cb_cv"] = { key = "ConvertMode", kind = "combo_cv" }
+      field("MaxWLGems",      "WL Max Gems (0=no limit)", "int")
       check("AutoPutBGL", "Auto Put BGL -> Donation Box")
       field("DonoWorld",      "Dono World (blank=same)", "str_upper")
       field("DonoTriggerBGL", "When BGL >=", "int")
@@ -2250,6 +2266,7 @@ local function onUI(id, event, value)
       if b.key == "DelayTake" then Cfg.DelayTake = clamp(Cfg.DelayTake, 200, 10000) end
       if b.key == "DonoTriggerBGL" then Cfg.DonoTriggerBGL = clamp(Cfg.DonoTriggerBGL, 1, 240) end
       if b.key == "DonoAmount" then Cfg.DonoAmount = clamp(Cfg.DonoAmount, 0, 240) end
+      if b.key == "MaxWLGems" then Cfg.MaxWLGems = math.max(0, Cfg.MaxWLGems) end
       if b.key == "WebhookInterval" then Cfg.WebhookInterval = clamp(Cfg.WebhookInterval, 15, 3600) end
     end
   elseif b.kind == "str_upper" then
@@ -2298,9 +2315,9 @@ function Session.run()
   S.kickTimes  = {}
   S.reconnTry  = 0
   S.getRemote, S.cheatOn, S.pendingOn, S.walkOffSent = false, false, false, false
-  S.firstEmpty, S.lastEmpty, S.needReassert = nil, 0, false
+  S.firstEmpty, S.lastEmpty = nil, 0
+  S.intentOffUntil, S.cheatReenableAt, S.cheatRecoverTry, S.lastCheatOnAt = 0, 0, 0, 0
   S.wrenchFor, S.wrenchTry, S.pathTry = nil, 0, 0
-  S.lastDDChk, S.lastDDForce = nowMs(), nowMs()
   S.wasInWorld = true
   S.overlayDirty = true
   S.phase = "Starting"
@@ -2371,10 +2388,6 @@ function Session.run()
       local t = nowMs()
       if (t - S.lastEmpty) > 15000 then
         S.firstEmpty = nil
-      elseif S.needReassert and (t - S.lastReassert) >= 5000 then
-        S.needReassert = false
-        S.lastReassert = t
-        Act.cheatOn()
       elseif (t - S.firstEmpty) > Cfg.EmptyWaitSec * 1000 then
         S.firstEmpty = nil
         say("`4All magplants empty - stopping")
@@ -2450,9 +2463,26 @@ function Session.run()
           S.phase = "PNB Active"
           say("`2PNB started at (" .. Cfg.PnbX .. ", " .. Cfg.PnbY .. ")")
         end
+        if S.running and S.cheatReenableAt > 0 and nowMs() >= S.cheatReenableAt then
+          S.cheatReenableAt = 0
+          if S.cheatRecoverTry < 3 then
+            S.cheatRecoverTry = S.cheatRecoverTry + 1
+            if Cfg.AutoBuyCheats and S.cheatRecoverTry >= 2 then
+              suppressProfile(3500)
+              SendPacket(2, "action|dialog_return\ndialog_name|buycheat\ndialog_name|cheats\nbuttonClicked|1\n")
+              sleepWait(700, true)
+            end
+            if S.running then
+              Act.cheatOn()
+              say("`9Cheats disabled unexpectedly - re-enabling (" .. S.cheatRecoverTry .. "/3)")
+            end
+          else
+            say("`4Cheats kept disabling (3x) - manual check needed")
+            WH.sendEvent("CHEATS DISABLED", "Cheats turned off **3 times** in a row during PNB in **" .. S.worldName .. "**.", 15548997)
+          end
+        end
         if S.running then
           Act.suckBGems(false)
-          Act.dontDropGuard()
           Act.autoConvert()
         end
       end
