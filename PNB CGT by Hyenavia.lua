@@ -66,6 +66,7 @@ local Cfg = {
   EnableWebhook    = true,
   StatusWebhookUrl = "",
   EventWebhookUrl  = "",
+  WebhookImageUrl  = "https://raw.githubusercontent.com/hyenavia/cgt-scripts/main/assets/pnb-banner.gif",
   DiscordID        = "",
   WebhookInterval  = 300, -- 5 minutes
 }
@@ -267,6 +268,28 @@ local function currentMonthKey()
     return string.format("%04d-%02d", y, m)
   end
   return "session"
+end
+
+local function utcIsoNow()
+  if not (os and type(os.time) == "function") then return nil end
+  local t = os.time()
+  if type(t) ~= "number" or t <= 0 then return nil end
+  local days = math.floor(t / 86400)
+  local rem  = t - days * 86400
+  local hh   = math.floor(rem / 3600)
+  local mm   = math.floor((rem % 3600) / 60)
+  local ss   = math.floor(rem % 60)
+  local z    = days + 719468
+  local era  = math.floor((z >= 0 and z or (z - 146096)) / 146097)
+  local doe  = z - era * 146097
+  local yoe  = math.floor((doe - math.floor(doe / 1460) + math.floor(doe / 36524) - math.floor(doe / 146096)) / 365)
+  local y    = yoe + era * 400
+  local doy  = doe - (365 * yoe + math.floor(yoe / 4) - math.floor(yoe / 100))
+  local mp   = math.floor((5 * doy + 2) / 153)
+  local d    = doy - math.floor((153 * mp + 2) / 5) + 1
+  local m    = mp + (mp < 10 and 3 or -9)
+  if m <= 2 then y = y + 1 end
+  return string.format("%04d-%02d-%02dT%02d:%02d:%02dZ", y, m, d, hh, mm, ss)
 end
 
 local function fmtNum(n)
@@ -734,6 +757,7 @@ local function normalizeCfg()
   Cfg.DonoWorld       = tostring(Cfg.DonoWorld or ""):gsub("%s+", ""):upper()
   Cfg.StatusWebhookUrl = tostring(Cfg.StatusWebhookUrl or ""):gsub("%s+", "")
   Cfg.EventWebhookUrl  = tostring(Cfg.EventWebhookUrl or ""):gsub("%s+", "")
+  Cfg.WebhookImageUrl  = tostring(Cfg.WebhookImageUrl or ""):gsub("%s+", "")
   Cfg.DiscordID        = tostring(Cfg.DiscordID or ""):gsub("%D", "")
   if not CONVERT_INDEX[Cfg.ConvertMode] then
     Cfg.ConvertMode = "wl"
@@ -961,6 +985,54 @@ end
 -- =============================================================================
 -- DISCORD DUAL WEBHOOKS (Async via RunThread + Json.encode)
 -- =============================================================================
+local EMOJI = {
+  arroz       = "<:arroz:1586024787363369010>",
+  bgems       = "<:bgems:1586024951486353469>",
+  builder     = "<:builder:1586025169011605695>",
+  checkmark   = "<:checkmark:1586025254256640120>",
+  clover      = "<:clover:1586025772823482498>",
+  consumable  = "<:consumable:1586031299074855093>",
+  donation    = "<:donation:1586025126569189551>",
+  eggs        = "<:eggs:1586025507890270359>",
+  gems        = "<:gems:1586025599112319128>",
+  load        = "<:load:1586025876636573909>",
+  magplant    = "<:magplant:1586025803588833292>",
+  pgems       = "<:pgems:1586025842327425084>",
+  profile     = "<:profile:1586025371260817438>",
+  profiles    = "<:profiles:1586025305133420658>",
+  purple_gems = "<:purple_gems:1586025689897762877>",
+  song        = "<:song:1586025953853706260>",
+  timer       = "<:timer:1586025043526287550>",
+  warn        = "<:warn:1586025567419900074>",
+  wrench      = "<:wrench:1586025917396811968>",
+  bgl         = "<a:bgl:1586029138580471929>",
+  blgl        = "<a:blgl:1586029106250911815>",
+  dl          = "<a:dl:1586029162685272084>",
+  wl          = "<a:wl:1586029237582692524>",
+  igems       = "<a:igems:1586030933361041529>",
+}
+
+local EVENT_ICONS = {
+  ["SCRIPT STARTED"]       = EMOJI.builder,
+  ["SCRIPT STOPPED"]       = EMOJI.warn,
+  ["BANK DEPOSIT"]         = EMOJI.bgl,
+  ["DONATION BOX"]         = EMOJI.donation,
+  ["DONATION ERROR"]       = EMOJI.warn,
+  ["DONATION FAILED"]      = EMOJI.warn,
+  ["CONSUMABLE MISSING"]   = EMOJI.consumable,
+  ["LOW CONSUMABLE STOCK"] = EMOJI.warn,
+  ["KIT LEVEL CLAIMED"]    = EMOJI.profiles,
+  ["KICK COOLDOWN"]        = EMOJI.timer,
+  ["DISCONNECTED"]         = EMOJI.load,
+  ["RECONNECTED"]          = EMOJI.checkmark,
+  ["MAGPLANT EMPTY"]       = EMOJI.magplant,
+  ["TEST ALERT"]           = EMOJI.wrench,
+}
+
+local DOT     = " \u{00B7} "
+local BUL_ON  = "\u{25CF}"
+local BUL_OFF = "\u{25CB}"
+
 local WH = {}
 
 function WH.convertLabel()
@@ -989,6 +1061,70 @@ function WH.calcLocksEarned()
   return earnStr, rateStr, blk, bgl, dl, wl
 end
 
+function WH.fmtMovedOut()
+  local total = math.max(0, math.floor(tonumber(S.movedOutDL) or 0))
+  local bgl = math.floor(total / 100)
+  local dl = total % 100
+  if bgl > 0 and dl > 0 then
+    return bgl .. " BGL " .. dl .. " DL"
+  elseif bgl > 0 then
+    return bgl .. " BGL"
+  elseif dl > 0 then
+    return dl .. " DL"
+  end
+  return "0 BGL"
+end
+
+function WH.magGauge(idx, total)
+  idx = math.max(0, toint(idx))
+  total = math.max(0, toint(total))
+  if total == 0 then
+    return "0/0"
+  end
+  if total <= 8 then
+    local filled = clamp(idx, 0, total)
+    return string.rep(BUL_ON, filled) .. string.rep(BUL_OFF, total - filled) .. " " .. idx .. "/" .. total
+  end
+  return idx .. "/" .. total
+end
+
+function WH.consChip(icon, label, enabled, qty)
+  if not enabled then
+    return icon .. " " .. label .. " `OFF`", false
+  end
+  local n = math.max(0, toint(qty))
+  if n <= Cfg.MinStock then
+    return icon .. " " .. label .. " `" .. n .. "` " .. EMOJI.warn, true
+  end
+  return icon .. " " .. label .. " `" .. n .. "`", false
+end
+
+function WH.statusStyle(hasLowStock)
+  if not S.running then
+    if S.startTime == 0 and tostring(S.phase or "") == "Idle" then
+      return 5793266, EMOJI.builder, "IDLE"
+    end
+    return 15548997, EMOJI.warn, "STOPPED"
+  end
+  local phase = tostring(S.phase or "")
+  if phase:find("^Reconnect") then
+    return 15774258, EMOJI.load, "RECONNECTING"
+  end
+  if phase:find("^Kick rest") then
+    return 15774258, EMOJI.timer, "COOLDOWN"
+  end
+  if hasLowStock then
+    return 15774258, EMOJI.warn, "LOW STOCK"
+  end
+  return 5763719, EMOJI.checkmark, "RUNNING"
+end
+
+function WH.quoteLines(text)
+  local s = tostring(text or "")
+  if s == "" then return "" end
+  return "> " .. s:gsub("\n", "\n> ")
+end
+
 function WH.sendStatus(forceNew, syncVerbose)
   local rawUrl = tostring(Cfg.StatusWebhookUrl or ""):gsub("^%s+", ""):gsub("%s+$", "")
   if not Cfg.EnableWebhook or rawUrl == "" then
@@ -1009,38 +1145,69 @@ function WH.sendStatus(forceNew, syncVerbose)
 
   local gems = getGems(true)
   local earnStr, rateStr, blk, bgl, dl, wl = WH.calcLocksEarned()
-  local rt = S.startTime > 0 and (nowSec() - S.startTime) or 0
-  local earnedG = math.max(0, S.earnedGems + math.max(0, gems - S.lastGems))
+  local now = nowSec()
+  local rt = S.startTime > 0 and (now - S.startTime) or 0
+  local initG = S.startTime > 0 and S.initGems or gems
+  local earnedG = S.startTime > 0 and math.max(0, S.earnedGems + math.max(0, gems - S.lastGems)) or 0
   local gpm = rt > 0 and math.floor((earnedG / rt) * 60) or 0
   local wn = (S.worldName ~= "" and S.worldName) or (worldInfo(false) and worldInfo(false).name or "Lobby")
-  local setup = (Cfg.NoGemsDrop and "No Gems Drop" or "Drop Gems") .. " | Private"
 
-  local bodyTbl = {
-    embeds = {
-      {
-        title = "PNB STATUS | " .. wn,
-        color = S.running and 8843180 or 16622767,
-        fields = {
-          { name = "ACCOUNT",       value = S.name .. " (" .. S.userID .. ")", inline = true },
-          { name = "STATUS",        value = S.running and "RUNNING" or "STOPPED", inline = true },
-          { name = "MAGPLANT",      value = S.magIdx .. "/" .. #S.mag .. " (BG " .. Cfg.BackgroundID .. ")", inline = true },
-          { name = "RUNTIME",       value = fmtTime(rt), inline = true },
-          { name = "CONVERT",       value = WH.convertLabel(), inline = true },
-          { name = "SETUP",         value = setup, inline = true },
-          { name = "GEMS",          value = "Init: **" .. fmtNum(S.initGems) .. "** | Now: **" .. fmtNum(gems) .. "** | Earned: **" .. fmtNum(earnedG) .. "** (" .. fmtNum(gpm) .. "/m)", inline = false },
-          { name = "LOCKS EARNED",  value = "**" .. earnStr .. "** (**" .. rateStr .. "**)", inline = false },
-          { name = "LOCKS (INV)",   value = "BLK **" .. blk .. "** | BGL **" .. bgl .. "** | DL **" .. dl .. "** | WL **" .. wl .. "**", inline = false },
-          { name = "WORLD DROPPED", value = "BGems **" .. fmtNum(objCount(S.bGemID)) .. "** | PGems **" .. fmtNum(objCount(S.pGemID)) .. "** | IGems **" .. fmtNum(objCount(S.iGemID)) .. "**", inline = false },
-          { name = "CONSUMABLES",   value = "Arroz **" .. invCount(4604) .. "** | Clover **" .. invCount(528) .. "** | Song **" .. invCount(1056) .. "** | Eggs **" .. invCount(1474) .. "**", inline = false },
-        },
-        footer = {
-          text = "Made by " .. APP.author .. " | Live PATCH | " .. S.phase,
-        },
-      },
+  local cArroz, lowA = WH.consChip(EMOJI.arroz, "Arroz", Cfg.ConsumeArroz, invCount(4604))
+  local cSong, lowS  = WH.consChip(EMOJI.song, "Song", Cfg.ConsumeSongpyeon, invCount(1056))
+  local cEggs, lowE  = WH.consChip(EMOJI.eggs, "Eggs", Cfg.ConsumeEggs, invCount(1474))
+  local cClov, lowC  = WH.consChip(EMOJI.clover, "Clover", Cfg.ConsumeClover, invCount(528))
+  local hasLowStock  = lowA or lowS or lowE or lowC
+  local consLine     = table.concat({ cArroz, cSong, cEggs, cClov }, DOT)
+
+  local color, statusIcon, statusLabel = WH.statusStyle(hasLowStock)
+  local hasUnix = (os and type(os.time) == "function" and now > 1000000000)
+  local subline
+  if hasUnix and S.startTime > 1000000000 then
+    if S.running then
+      subline = "-# Started <t:" .. S.startTime .. ":R>" .. DOT .. "Next sync <t:" .. (now + Cfg.WebhookInterval) .. ":R>"
+    else
+      subline = "-# Started <t:" .. S.startTime .. ":R>" .. DOT .. "Sync paused"
+    end
+  else
+    subline = "-# Session idle" .. DOT .. "Ready"
+  end
+
+  local modes = { Cfg.NoGemsDrop and "No Gems Drop" or "Drop Gems" }
+  if Cfg.VerticalPNB then modes[#modes + 1] = "Vertical" end
+  if Cfg.MirrorPNB then modes[#modes + 1] = "Mirror" end
+  modes[#modes + 1] = "Private"
+  local setupTags = table.concat(modes, DOT)
+
+  local desc = subline .. "\n\n"
+    .. "> " .. EMOJI.dl .. " **" .. earnStr .. "** `" .. rateStr .. "`" .. DOT
+    .. EMOJI.gems .. " **" .. fmtNum(earnedG) .. "** `" .. fmtNum(gpm) .. "/m`\n"
+    .. "> Init `" .. fmtNum(initG) .. "`" .. DOT .. "Now `" .. fmtNum(gems) .. "`" .. DOT
+    .. EMOJI.donation .. " Moved `" .. WH.fmtMovedOut() .. "`"
+
+  local embed = {
+    author = { name = APP.name .. DOT .. APP.author },
+    title = statusIcon .. " " .. wn .. DOT .. S.phase,
+    description = desc,
+    color = color,
+    fields = {
+      { name = EMOJI.profile .. " Account",       value = "**" .. S.name .. "**\nUID `" .. S.userID .. "`", inline = true },
+      { name = EMOJI.magplant .. " Magplant",     value = "`" .. WH.magGauge(S.magIdx, #S.mag) .. "`\nBG `" .. Cfg.BackgroundID .. "`", inline = true },
+      { name = EMOJI.timer .. " Runtime",         value = "`" .. fmtTime(rt) .. "`\n" .. statusLabel, inline = true },
+      { name = EMOJI.bgl .. " Locks (Inv)",       value = EMOJI.blgl .. " `" .. blk .. "`" .. DOT .. EMOJI.bgl .. " `" .. bgl .. "`\n" .. EMOJI.dl .. " `" .. dl .. "`" .. DOT .. EMOJI.wl .. " `" .. wl .. "`", inline = true },
+      { name = EMOJI.purple_gems .. " World Dropped", value = EMOJI.bgems .. " `" .. fmtNum(objCount(S.bGemID)) .. "`" .. DOT .. EMOJI.pgems .. " `" .. fmtNum(objCount(S.pGemID)) .. "`\n" .. EMOJI.igems .. " `" .. fmtNum(objCount(S.iGemID)) .. "`", inline = true },
+      { name = EMOJI.wrench .. " Setup",          value = "**" .. WH.convertLabel() .. "**\n" .. setupTags, inline = true },
+      { name = EMOJI.consumable .. " Consumables", value = consLine, inline = false },
+    },
+    footer = {
+      text = APP.name .. " v" .. APP.version .. DOT .. "Live PATCH",
     },
   }
+  local iso = utcIsoNow()
+  if iso then embed.timestamp = iso end
+  local imgUrl = tostring(Cfg.WebhookImageUrl or ""):gsub("^%s+", ""):gsub("%s+$", "")
+  if imgUrl:match("^https?://") then embed.image = { url = imgUrl } end
 
-  local payload = Json.encode(bodyTbl, false)
+  local payload = Json.encode({ embeds = { embed } }, false)
   local baseUrl = rawUrl:gsub("%?.*$", ""):gsub("/+$", "")
   local msgID = tostring(S.statusMsgID or "")
   local whFile = Store.whName(S.userID)
@@ -1121,18 +1288,29 @@ function WH.sendEvent(title, desc, color, syncVerbose)
   end
   local did = tostring(Cfg.DiscordID or ""):gsub("%D", "")
   local mention = (did ~= "") and ("<@" .. did .. ">") or ""
+  local titleStr = tostring(title or "EVENT")
+  local icon = EVENT_ICONS[titleStr] or EMOJI.warn
+  local wn = (S.worldName ~= "" and S.worldName) or (worldInfo(false) and worldInfo(false).name or "Lobby")
+
+  local embed = {
+    author = { name = APP.name .. DOT .. "Event Alert" },
+    title = icon .. " " .. titleStr,
+    description = WH.quoteLines(desc),
+    color = tonumber(color) or 15774258,
+    fields = {
+      { name = EMOJI.profile .. " Account", value = "**" .. S.name .. "** (`" .. S.userID .. "`)", inline = true },
+      { name = EMOJI.magplant .. " World",  value = "`" .. wn .. "`" .. DOT .. "Phase: " .. S.phase, inline = true },
+    },
+    footer = {
+      text = "Made by " .. APP.author .. DOT .. APP.name .. " v" .. APP.version,
+    },
+  }
+  local iso = utcIsoNow()
+  if iso then embed.timestamp = iso end
+
   local body = Json.encode({
     content = mention,
-    embeds = {
-      {
-        title = tostring(title or "EVENT"),
-        description = tostring(desc or ""),
-        color = tonumber(color) or 15774258,
-        footer = {
-          text = S.name .. " (" .. S.userID .. ") | Made by " .. APP.author,
-        },
-      },
-    },
+    embeds = { embed },
   }, false)
 
   if not syncVerbose and HAS_RUNTHREAD then
@@ -2032,6 +2210,7 @@ function UIApp.build()
       check("EnableWebhook", "Enable Webhooks (Async PATCH/POST)")
       field("StatusWebhookUrl", "Status URL (PATCH)", "str")
       field("EventWebhookUrl",  "Event URL (POST)", "str")
+      field("WebhookImageUrl",  "Embed Image URL", "str")
       field("DiscordID",        "Discord User ID", "str")
       field("WebhookInterval",  "Interval (sec)", "int")
       btn("b_test_wh",  "Test Webhooks",  function() S.reqTestWH = true end)
@@ -2139,7 +2318,7 @@ function Session.run()
   end
 
   Act.cheatOff()
-  WH.sendEvent("SCRIPT STARTED", "Account: **" .. S.name .. " (" .. S.userID .. ")**\nWorld: **" .. S.worldName .. "**\nMagplants: **" .. #S.mag .. "**", 3066993)
+  WH.sendEvent("SCRIPT STARTED", "Session started with **" .. #S.mag .. " magplant(s)** (" .. WH.convertLabel() .. ").", 5763719)
   WH.sendStatus(false)
   S.lastWH = nowSec()
 
@@ -2401,7 +2580,7 @@ while true do
   if S.reqTestWH then
     S.reqTestWH = false
     local okS = WH.sendStatus(false, true)
-    local okE = WH.sendEvent("TEST ALERT", "Dual webhook test from **" .. S.name .. " (" .. S.userID .. ")**.", 3447003, true)
+    local okE = WH.sendEvent("TEST ALERT", "Dual webhook connection verified.", 3447003, true)
     if okS or okE then
       overlay("`2Webhook test: Status=" .. (okS and "OK" or "FAIL") .. " Event=" .. (okE and "OK" or "FAIL"))
     else
