@@ -1222,7 +1222,7 @@ function WH.sendStatus(forceNew, syncVerbose)
   local dropVal = EMOJI.bgems .. " `" .. fmtNum(bgCnt) .. "`" .. DOT
     .. EMOJI.pgems .. " `" .. fmtNum(pgCnt) .. "`" .. DOT
     .. EMOJI.igems .. " `" .. fmtNum(igCnt) .. "`\n"
-    .. EMOJI.gems .. " `" .. fmtNum(dropGems) .. "`\n"
+    .. EMOJI.gems .. " `" .. fmtNum(dropGems) .. "`" .. DOT
     .. APPROX .. " " .. dropWorth .. DOT .. EMOJI.uws .. " `" .. fmtNum(dropUws) .. "`"
 
   local color, statusIcon, statusLabel = WH.statusStyle(hasLowStock)
@@ -1259,10 +1259,10 @@ function WH.sendStatus(forceNew, syncVerbose)
       { name = EMOJI.profile .. " Account",       value = "**" .. S.name .. "**\nUID `" .. S.userID .. "`", inline = true },
       { name = EMOJI.magplant .. " Magplant",     value = "`" .. WH.magGauge(S.magIdx, #S.mag) .. "`\nBG `" .. Cfg.BackgroundID .. "`", inline = true },
       { name = EMOJI.timer .. " Runtime",         value = "`" .. fmtTime(rt) .. "`\n" .. statusLabel, inline = true },
-      { name = EMOJI.bgl .. " Locks (Inv)",       value = EMOJI.blgl .. " `" .. blk .. "`" .. DOT .. EMOJI.bgl .. " `" .. bgl .. "`\n" .. EMOJI.dl .. " `" .. dl .. "`" .. DOT .. EMOJI.wl .. " `" .. wl .. "`", inline = true },
-      { name = EMOJI.purple_gems .. " World Dropped", value = dropVal, inline = true },
-      { name = EMOJI.wrench .. " Setup",          value = "**" .. WH.convertLabel() .. "**\n" .. setupTags, inline = true },
+      { name = EMOJI.bgl .. " Locks (Inv)",       value = EMOJI.blgl .. " `" .. blk .. "`" .. DOT .. EMOJI.bgl .. " `" .. bgl .. "`" .. DOT .. EMOJI.dl .. " `" .. dl .. "`" .. DOT .. EMOJI.wl .. " `" .. wl .. "`", inline = false },
+      { name = EMOJI.purple_gems .. " World Dropped", value = dropVal, inline = false },
       { name = EMOJI.consumable .. " Consumables", value = consLine, inline = false },
+      { name = EMOJI.wrench .. " Setup",          value = "**" .. WH.convertLabel() .. "**" .. DOT .. setupTags, inline = false },
     },
     footer = {
       text = APP.name .. " v" .. APP.version .. DOT .. "Live PATCH",
