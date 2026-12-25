@@ -13,6 +13,9 @@ local APP = {
   prefix  = "pnb_",
 }
 
+local WEBHOOK_IMAGE_URL = "https://raw.githubusercontent.com/hyenavia/cgt-scripts/main/assets/hyenavia-banner.png"
+local WEBHOOK_THUMB_URL = "https://raw.githubusercontent.com/hyenavia/cgt-scripts/main/assets/mallow-mascot.png"
+
 -- =============================================================================
 -- DEFAULT CONFIG SCHEMA
 -- =============================================================================
@@ -67,8 +70,6 @@ local Cfg = {
   EnableWebhook    = true,
   StatusWebhookUrl = "",
   EventWebhookUrl  = "",
-  WebhookImageUrl  = "https://raw.githubusercontent.com/hyenavia/cgt-scripts/main/assets/hyenavia-banner.png",
-  WebhookThumbUrl  = "https://raw.githubusercontent.com/hyenavia/cgt-scripts/main/assets/mallow-mascot.png",
   DiscordID        = "",
   WebhookInterval  = 300, -- 5 minutes
 }
@@ -760,11 +761,6 @@ local function normalizeCfg()
   Cfg.DonoWorld       = tostring(Cfg.DonoWorld or ""):gsub("%s+", ""):upper()
   Cfg.StatusWebhookUrl = tostring(Cfg.StatusWebhookUrl or ""):gsub("%s+", "")
   Cfg.EventWebhookUrl  = tostring(Cfg.EventWebhookUrl or ""):gsub("%s+", "")
-  Cfg.WebhookImageUrl  = tostring(Cfg.WebhookImageUrl or ""):gsub("%s+", "")
-  if Cfg.WebhookImageUrl == "https://raw.githubusercontent.com/hyenavia/cgt-scripts/main/assets/pnb-banner.gif" then
-    Cfg.WebhookImageUrl = "https://raw.githubusercontent.com/hyenavia/cgt-scripts/main/assets/hyenavia-banner.png"
-  end
-  Cfg.WebhookThumbUrl  = tostring(Cfg.WebhookThumbUrl or ""):gsub("%s+", "")
   Cfg.DiscordID        = tostring(Cfg.DiscordID or ""):gsub("%D", "")
   if not CONVERT_INDEX[Cfg.ConvertMode] then
     Cfg.ConvertMode = "wl"
@@ -1270,10 +1266,8 @@ function WH.sendStatus(forceNew, syncVerbose)
   }
   local iso = utcIsoNow()
   if iso then embed.timestamp = iso end
-  local imgUrl = tostring(Cfg.WebhookImageUrl or ""):gsub("^%s+", ""):gsub("%s+$", "")
-  if imgUrl:match("^https?://") then embed.image = { url = imgUrl } end
-  local thumbUrl = tostring(Cfg.WebhookThumbUrl or ""):gsub("^%s+", ""):gsub("%s+$", "")
-  if thumbUrl:match("^https?://") then embed.thumbnail = { url = thumbUrl } end
+  embed.image = { url = WEBHOOK_IMAGE_URL }
+  embed.thumbnail = { url = WEBHOOK_THUMB_URL }
 
   local payload = Json.encode({ embeds = { embed } }, false)
   local baseUrl = rawUrl:gsub("%?.*$", ""):gsub("/+$", "")
@@ -2327,8 +2321,6 @@ function UIApp.build()
       check("EnableWebhook", "Enable Webhooks (Async PATCH/POST)")
       field("StatusWebhookUrl", "Status URL (PATCH)", "str")
       field("EventWebhookUrl",  "Event URL (POST)", "str")
-      field("WebhookImageUrl",  "Embed Image URL", "str")
-      field("WebhookThumbUrl",  "Embed Thumb URL", "str")
       field("DiscordID",        "Discord User ID", "str")
       field("WebhookInterval",  "Interval (sec)", "int")
       btn("b_test_wh",  "Test Webhooks",  function() S.reqTestWH = true end)

@@ -13,6 +13,9 @@ local APP = {
   prefix  = "surg_",
 }
 
+local WEBHOOK_IMAGE_URL = "https://raw.githubusercontent.com/hyenavia/cgt-scripts/main/assets/hyenavia-banner.png"
+local WEBHOOK_THUMB_URL = "https://raw.githubusercontent.com/hyenavia/cgt-scripts/main/assets/mallow-mascot.png"
+
 local WIN = "surg_hyenavia_cgt"
 
 local MODES       = { "on_demand", "player" }
@@ -96,8 +99,6 @@ local Cfg = {
   EnableWebhook      = false,
   WebhookUrl         = "",
   WebhookEveryN      = 50,
-  WebhookImageUrl    = "https://raw.githubusercontent.com/hyenavia/cgt-scripts/main/assets/hyenavia-banner.png",
-  WebhookThumbUrl    = "https://raw.githubusercontent.com/hyenavia/cgt-scripts/main/assets/mallow-mascot.png",
 }
 
 local Defaults = {}
@@ -128,6 +129,7 @@ local S = {
   userID            = "0",
   loadedUID         = "",
   name              = "Unknown",
+  statusMsgID       = "",
   profileLabel      = "memory",
   dirtySaveAt       = nil,
 
@@ -178,6 +180,7 @@ local S = {
   reqStats          = false,
   reqWebhook        = false,
   reqTestWH         = false,
+  reqClearWhMsg     = false,
   reqMalpracticeCure = false,
   reqSave           = false,
   reqReload         = false,
@@ -692,6 +695,26 @@ function Store.cfgName(uid)
   return APP.prefix .. "cfg_" .. key
 end
 
+function Store.whName(uid)
+  local key = tostring(uid or "0")
+  if key == "0" or key == "-1" or key == "" then
+    return APP.prefix .. "wh_default"
+  end
+  return APP.prefix .. "wh_" .. key
+end
+
+function Store.saveStatusMsgID(id)
+  local clean = tostring(id or ""):match("^(%d+)$") or ""
+  S.statusMsgID = clean
+  if not HAS_STORAGE or S.userID == "0" or S.userID == "-1" then return end
+  local fname = Store.whName(S.userID)
+  if clean == "" then
+    pcall(DeleteTextFile, fname)
+  else
+    pcall(SaveTextFile, fname, clean)
+  end
+end
+
 local function normalizeCfg()
   if not MODE_INDEX[Cfg.Mode] then Cfg.Mode = "on_demand" end
   if not CURE_INDEX[Cfg.MalpracticeCure] then Cfg.MalpracticeCure = "legal_briefs" end
@@ -707,8 +730,6 @@ local function normalizeCfg()
   Cfg.StatsInterval = clamp(toint(Cfg.StatsInterval), 1, 1000)
   Cfg.WebhookEveryN = clamp(toint(Cfg.WebhookEveryN), 1, 1000)
   Cfg.WebhookUrl    = tostring(Cfg.WebhookUrl or ""):gsub("^%s+", ""):gsub("%s+$", "")
-  Cfg.WebhookImageUrl = tostring(Cfg.WebhookImageUrl or ""):gsub("^%s+", ""):gsub("%s+$", "")
-  Cfg.WebhookThumbUrl = tostring(Cfg.WebhookThumbUrl or ""):gsub("^%s+", ""):gsub("%s+$", "")
   Cfg.LockWorld     = tostring(Cfg.LockWorld or ""):gsub("%s+", ""):upper()
   Cfg.LockX         = math.max(0, toint(Cfg.LockX))
   Cfg.LockY         = math.max(0, toint(Cfg.LockY))
@@ -744,6 +765,7 @@ end
 function Store.loadProfile(uid)
   local key = tostring(uid or "0")
   for k, v in pairs(Defaults) do Cfg[k] = v end
+  S.statusMsgID = ""
   S.dirtySaveAt = nil
 
   if HAS_STORAGE then
@@ -761,6 +783,10 @@ function Store.loadProfile(uid)
         if ok and type(data) == "table" then
           mergeConfig(type(data.config) == "table" and data.config or data)
         end
+      end
+      local wh = LoadTextFile(Store.whName(key))
+      if wh and wh:match("^%s*(%d+)%s*$") then
+        S.statusMsgID = wh:match("^%s*(%d+)%s*$")
       end
     end
   end
@@ -814,6 +840,7 @@ function Store.resetProfile()
   if HAS_STORAGE then
     if S.userID ~= "0" and S.userID ~= "-1" then
       pcall(DeleteTextFile, Store.cfgName(S.userID))
+      pcall(DeleteTextFile, Store.whName(S.userID))
     else
       pcall(DeleteTextFile, APP.prefix .. "cfg_default")
     end
@@ -854,7 +881,7 @@ local function generateToolSummary()
   return table.concat(parts, " | ")
 end
 
-function WH.sendStatus(syncVerbose)
+function WH.sendStatus(forceNew, syncVerbose)
   local url = tostring(Cfg.WebhookUrl or ""):gsub("^%s+", ""):gsub("%s+$", "")
   if (not syncVerbose and not Cfg.EnableWebhook) or url == "" then
     if syncVerbose then say("`4Webhook URL is empty") end
@@ -863,6 +890,13 @@ function WH.sendStatus(syncVerbose)
   if type(MakeRequest) ~= "function" then
     if syncVerbose then say("`4MakeRequest API unavailable") end
     return false
+  end
+
+  if S.statusMsgID == "" and HAS_STORAGE and S.userID ~= "0" and S.userID ~= "-1" then
+    local saved = LoadTextFile(Store.whName(S.userID))
+    if saved and saved:match("^%s*(%d+)%s*$") then
+      S.statusMsgID = saved:match("^%s*(%d+)%s*$")
+    end
   end
 
   local curGems = getGems(true)
@@ -914,15 +948,20 @@ function WH.sendStatus(syncVerbose)
         inline = false,
       },
     },
-    footer = { text = APP.name .. " v" .. APP.version },
+    footer = { text = APP.name .. " v" .. APP.version .. " | Live PATCH" },
   }
 
   local iso = utcIsoNow()
   if iso then embed.timestamp = iso end
-  if Cfg.WebhookImageUrl:match("^https?://") then embed.image = { url = Cfg.WebhookImageUrl } end
-  if Cfg.WebhookThumbUrl:match("^https?://") then embed.thumbnail = { url = Cfg.WebhookThumbUrl } end
+  embed.image = { url = WEBHOOK_IMAGE_URL }
+  embed.thumbnail = { url = WEBHOOK_THUMB_URL }
 
   local payload = Json.encode({ embeds = { embed } }, false)
+  local baseUrl = url:gsub("%?.*$", ""):gsub("/+$", "")
+  local msgID = tostring(S.statusMsgID or "")
+  local whFile = Store.whName(S.userID)
+  local forceNewBool = (forceNew == true)
+  local canSave = (HAS_STORAGE and S.userID ~= "0" and S.userID ~= "-1")
 
   if not syncVerbose and HAS_RUNTHREAD then
     local queued = RunThread(function()
@@ -930,7 +969,24 @@ function WH.sendStatus(syncVerbose)
         ["Content-Type"] = "application/json",
         ["User-Agent"]   = "Mozilla/5.0",
       }
-      pcall(MakeRequest, url, "POST", hdr, payload, 10000)
+      if msgID ~= "" and not forceNewBool then
+        local ok, r = pcall(MakeRequest, baseUrl .. "/messages/" .. msgID, "PATCH", hdr, payload, 10000)
+        if ok and r and not r.error and (tonumber(r.status) or 0) >= 200 and (tonumber(r.status) or 0) < 300 then
+          return
+        end
+        if ok and r and tonumber(r.status) == 404 then
+          msgID = ""
+        else
+          return
+        end
+      end
+      local ok, r = pcall(MakeRequest, baseUrl .. "?wait=true", "POST", hdr, payload, 10000)
+      if ok and r and not r.error and (tonumber(r.status) or 0) >= 200 and (tonumber(r.status) or 0) < 300 and r.content then
+        local id = r.content:match('"id"%s*:%s*"(%d+)"')
+        if id and canSave then
+          pcall(SaveTextFile, whFile, id)
+        end
+      end
     end, "Surg WH Status")
     if queued then return true end
   end
@@ -939,13 +995,33 @@ function WH.sendStatus(syncVerbose)
     ["Content-Type"] = "application/json",
     ["User-Agent"]   = "Mozilla/5.0",
   }
-  local ok, r = pcall(MakeRequest, url, "POST", hdr, payload, 10000)
-  if ok and r and not r.error and (tonumber(r.status) or 0) >= 200 and (tonumber(r.status) or 0) < 300 then
-    say("`2Webhook sent successfully")
+
+  if msgID ~= "" and not forceNewBool then
+    local ok, r = pcall(MakeRequest, baseUrl .. "/messages/" .. msgID, "PATCH", hdr, payload, 10000)
+    if ok and r and not r.error and (tonumber(r.status) or 0) >= 200 and (tonumber(r.status) or 0) < 300 then
+      if syncVerbose then say("`2Webhook status updated (PATCH)") end
+      return true
+    end
+    if ok and r and tonumber(r.status) == 404 then
+      Store.saveStatusMsgID("")
+    else
+      if syncVerbose then
+        say("`4Webhook PATCH failed: status=" .. tostring(ok and r and r.status or "err")
+          .. " " .. tostring(ok and r and r.errorMessage or r):sub(1, 100))
+      end
+      return false
+    end
+  end
+
+  local ok, r = pcall(MakeRequest, baseUrl .. "?wait=true", "POST", hdr, payload, 10000)
+  if ok and r and not r.error and (tonumber(r.status) or 0) >= 200 and (tonumber(r.status) or 0) < 300 and r.content then
+    local id = r.content:match('"id"%s*:%s*"(%d+)"')
+    if id then Store.saveStatusMsgID(id) end
+    if syncVerbose then say("`2Webhook status posted (POST)") end
     return true
   end
   if syncVerbose then
-    say("`4Webhook failed: status=" .. tostring(ok and r and r.status or "err")
+    say("`4Webhook POST failed: status=" .. tostring(ok and r and r.status or "err")
       .. " " .. tostring(ok and r and r.errorMessage or r):sub(1, 100))
   end
   return false
@@ -1439,7 +1515,8 @@ local function refreshUI()
   pcall(UI.Set, "ui_stk_2", { text = string.format("Antibio: %d | Splint: %d | Stitch: %d | Blood: %d", invCount(1264), invCount(4314), invCount(1260), invCount(1268)) })
   pcall(UI.Set, "ui_stk_3", { text = string.format("LabKit: %d | Defib: %d | Legal Briefs: %d", invCount(1258), invCount(1270), invCount(ITEM_IDS.LEGAL_BRIEFS)) })
 
-  pcall(UI.Set, "ui_profile_info", { text = "File: " .. S.profileLabel })
+  local whTag = (S.statusMsgID ~= "") and ("MsgID: " .. S.statusMsgID) or "MsgID: (new on send)"
+  pcall(UI.Set, "ui_profile_info", { text = "File: " .. S.profileLabel .. " | " .. whTag })
   pcall(UI.Set, "ui_credit", { text = "Made by " .. APP.author .. " | v" .. APP.version .. " | " .. S.profileLabel })
 end
 
@@ -1593,13 +1670,12 @@ function UIApp.build()
       btn("b_reset",   "Reset",        function() S.reqReset = true end, true)
 
       UI.Separator(nid("sep"))
-      check("EnableWebhook", "Enable Webhook (Async POST)")
-      field("WebhookUrl",      "Webhook URL", "str")
-      field("WebhookImageUrl", "Embed Image URL", "str")
-      field("WebhookThumbUrl", "Embed Thumb URL", "str")
-      field("WebhookEveryN",   "Send Every N Surgeries", "int")
-      field("StatsInterval",   "Stats Log Every N", "int")
-      btn("b_test_wh", "Test Webhook", function() S.reqTestWH = true end)
+      check("EnableWebhook", "Enable Webhook (Live PATCH)")
+      field("WebhookUrl",    "Webhook URL (PATCH)", "str")
+      field("WebhookEveryN", "Send Every N Surgeries", "int")
+      field("StatsInterval", "Stats Log Every N", "int")
+      btn("b_test_wh",  "Test Webhook",   function() S.reqTestWH = true end)
+      btn("b_clear_wh", "New Status Msg", function() S.reqClearWhMsg = true end, true)
       UI.EndTabItem()
     end
 
@@ -1635,7 +1711,12 @@ local function onUI(id, event, value)
   elseif b.kind == "str_upper" then
     Cfg[b.key] = tostring(val or ""):gsub("%s+", ""):upper()
   else
-    Cfg[b.key] = tostring(val or ""):gsub("^%s+", ""):gsub("%s+$", "")
+    local newVal = tostring(val or ""):gsub("^%s+", ""):gsub("%s+$", "")
+    if b.key == "WebhookUrl" and newVal ~= Cfg.WebhookUrl then
+      S.statusMsgID = ""
+      S.reqClearWhMsg = true
+    end
+    Cfg[b.key] = newVal
   end
 
   normalizeCfg()
@@ -1695,6 +1776,7 @@ while true do
       S.phase = (Cfg.Mode == "player") and "Waiting Patient" or "Idle (Ready)"
       say("`2Started (" .. (MODE_LABELS[MODE_INDEX[Cfg.Mode] or 1] or Cfg.Mode) .. ")")
       overlay("`2Surg CGT started")
+      if Cfg.EnableWebhook then WH.sendStatus(false, false) end
       refreshUI()
     end
   end
@@ -1713,6 +1795,7 @@ while true do
       S.phase = "Stopped"
       say("`4Stopped")
       overlay("`4Surg CGT stopped")
+      if Cfg.EnableWebhook then WH.sendStatus(false, false) end
       refreshUI()
     end
   end
@@ -1775,10 +1858,18 @@ while true do
     queueExcessTrash(true)
   end
 
+  if S.reqClearWhMsg then
+    S.reqClearWhMsg = false
+    Store.saveStatusMsgID("")
+    say("`9Status message ID cleared (next send posts a new embed)")
+    refreshUI()
+  end
+
   if S.reqTestWH then
     S.reqTestWH = false
-    local okW = WH.sendStatus(true)
+    local okW = WH.sendStatus(false, true)
     overlay(okW and "`2Webhook test: OK" or "`4Webhook test: FAIL (see console)")
+    refreshUI()
   end
 
   if S.reqMalpracticeCure then
@@ -1803,7 +1894,7 @@ while true do
 
   if S.reqWebhook then
     S.reqWebhook = false
-    WH.sendStatus(false)
+    WH.sendStatus(false, false)
   end
 
   if S.reqReturnPosAt > 0 and nowMs() >= S.reqReturnPosAt then
