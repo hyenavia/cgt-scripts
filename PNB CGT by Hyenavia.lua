@@ -67,7 +67,7 @@ local Cfg = {
   EnableWebhook    = true,
   StatusWebhookUrl = "",
   EventWebhookUrl  = "",
-  WebhookImageUrl  = "https://raw.githubusercontent.com/hyenavia/cgt-scripts/main/assets/pnb-banner.gif",
+  WebhookImageUrl  = "https://raw.githubusercontent.com/hyenavia/cgt-scripts/main/assets/hyenavia-banner.png",
   DiscordID        = "",
   WebhookInterval  = 300, -- 5 minutes
 }
