@@ -24,6 +24,38 @@
       "desc": "Auto /modage for surgery patients with UI, Lock Position, Auto-Reconnect & JSON profiles.",
       "client": "cgt",
       "url": "https://raw.githubusercontent.com/hyenavia/cgt-scripts/main/Modage%20CGT%20by%20Hyenavia.lua"
+    },
+    {
+      "slug": "transporter_cgt",
+      "name": "Transporter CGT",
+      "tag": "v1.55",
+      "desc": "World-to-World Transporter (Vending / Magplant / Dropped Item) with World:DoorID & auto-reconnect.",
+      "client": "cgt",
+      "url": "https://raw.githubusercontent.com/hyenavia/cgt-scripts/main/Transporter%20CGT%20by%20Hyenavia.lua"
+    },
+    {
+      "slug": "crime_cgt",
+      "name": "Crime CGT",
+      "tag": "v1.55",
+      "desc": "Auto Crime villain battle with deck builder, progress tracker, JSON profiles & Live PATCH webhook.",
+      "client": "cgt",
+      "url": "https://raw.githubusercontent.com/hyenavia/cgt-scripts/main/Crime%20CGT%20by%20Hyenavia.lua"
+    },
+    {
+      "slug": "chemsynth_cgt",
+      "name": "Chemsynth CGT",
+      "tag": "v1.55",
+      "desc": "Auto Chemsynth tank & processor controller with Lock Pos, Auto-Reconnect & Live PATCH webhook.",
+      "client": "cgt",
+      "url": "https://raw.githubusercontent.com/hyenavia/cgt-scripts/main/Chemsynth%20CGT%20by%20Hyenavia.lua"
+    },
+    {
+      "slug": "fish_cgt",
+      "name": "Fish CGT",
+      "tag": "v1.55",
+      "desc": "Auto Fish with bait search, configurable target tile, top 10 fastest stats & Live PATCH webhook.",
+      "client": "cgt",
+      "url": "https://raw.githubusercontent.com/hyenavia/cgt-scripts/main/Fish%20CGT%20by%20Hyenavia.lua"
     }
   ]
 }

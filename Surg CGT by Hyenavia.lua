@@ -13,8 +13,10 @@ local APP = {
   prefix  = "surg_",
 }
 
-local WEBHOOK_IMAGE_URL = "https://raw.githubusercontent.com/hyenavia/cgt-scripts/main/assets/hyenavia-banner.png"
-local WEBHOOK_THUMB_URL = "https://raw.githubusercontent.com/hyenavia/cgt-scripts/main/assets/mallow-mascot.png"
+local WEBHOOK_IMAGE_URL  = "https://raw.githubusercontent.com/hyenavia/cgt-scripts/main/assets/hyenavia-banner.png"
+local WEBHOOK_THUMB_URL  = "https://raw.githubusercontent.com/hyenavia/cgt-scripts/main/assets/mallow-mascot.png"
+local WEBHOOK_AVATAR_URL = "https://raw.githubusercontent.com/hyenavia/cgt-scripts/main/assets/hyenavia-mallow-avatar.jpg"
+local WEBHOOK_USERNAME   = "Surg — Hyenavia × Mallow"
 
 local WIN = "surg_hyenavia_cgt"
 
@@ -956,7 +958,12 @@ function WH.sendStatus(forceNew, syncVerbose)
   embed.image = { url = WEBHOOK_IMAGE_URL }
   embed.thumbnail = { url = WEBHOOK_THUMB_URL }
 
-  local payload = Json.encode({ embeds = { embed } }, false)
+  local patchPayload = Json.encode({ embeds = { embed } }, false)
+  local postPayload  = Json.encode({
+    username   = WEBHOOK_USERNAME,
+    avatar_url = WEBHOOK_AVATAR_URL,
+    embeds     = { embed },
+  }, false)
   local baseUrl = url:gsub("%?.*$", ""):gsub("/+$", "")
   local msgID = tostring(S.statusMsgID or "")
   local whFile = Store.whName(S.userID)
@@ -970,7 +977,7 @@ function WH.sendStatus(forceNew, syncVerbose)
         ["User-Agent"]   = "Mozilla/5.0",
       }
       if msgID ~= "" and not forceNewBool then
-        local ok, r = pcall(MakeRequest, baseUrl .. "/messages/" .. msgID, "PATCH", hdr, payload, 10000)
+        local ok, r = pcall(MakeRequest, baseUrl .. "/messages/" .. msgID, "PATCH", hdr, patchPayload, 10000)
         if ok and r and not r.error and (tonumber(r.status) or 0) >= 200 and (tonumber(r.status) or 0) < 300 then
           return
         end
@@ -980,7 +987,7 @@ function WH.sendStatus(forceNew, syncVerbose)
           return
         end
       end
-      local ok, r = pcall(MakeRequest, baseUrl .. "?wait=true", "POST", hdr, payload, 10000)
+      local ok, r = pcall(MakeRequest, baseUrl .. "?wait=true", "POST", hdr, postPayload, 10000)
       if ok and r and not r.error and (tonumber(r.status) or 0) >= 200 and (tonumber(r.status) or 0) < 300 and r.content then
         local id = r.content:match('"id"%s*:%s*"(%d+)"')
         if id and canSave then
@@ -997,7 +1004,7 @@ function WH.sendStatus(forceNew, syncVerbose)
   }
 
   if msgID ~= "" and not forceNewBool then
-    local ok, r = pcall(MakeRequest, baseUrl .. "/messages/" .. msgID, "PATCH", hdr, payload, 10000)
+    local ok, r = pcall(MakeRequest, baseUrl .. "/messages/" .. msgID, "PATCH", hdr, patchPayload, 10000)
     if ok and r and not r.error and (tonumber(r.status) or 0) >= 200 and (tonumber(r.status) or 0) < 300 then
       if syncVerbose then say("`2Webhook status updated (PATCH)") end
       return true
@@ -1013,7 +1020,7 @@ function WH.sendStatus(forceNew, syncVerbose)
     end
   end
 
-  local ok, r = pcall(MakeRequest, baseUrl .. "?wait=true", "POST", hdr, payload, 10000)
+  local ok, r = pcall(MakeRequest, baseUrl .. "?wait=true", "POST", hdr, postPayload, 10000)
   if ok and r and not r.error and (tonumber(r.status) or 0) >= 200 and (tonumber(r.status) or 0) < 300 and r.content then
     local id = r.content:match('"id"%s*:%s*"(%d+)"')
     if id then Store.saveStatusMsgID(id) end

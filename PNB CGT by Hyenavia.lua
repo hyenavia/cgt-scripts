@@ -13,8 +13,10 @@ local APP = {
   prefix  = "pnb_",
 }
 
-local WEBHOOK_IMAGE_URL = "https://raw.githubusercontent.com/hyenavia/cgt-scripts/main/assets/hyenavia-banner.png"
-local WEBHOOK_THUMB_URL = "https://raw.githubusercontent.com/hyenavia/cgt-scripts/main/assets/mallow-mascot.png"
+local WEBHOOK_IMAGE_URL  = "https://raw.githubusercontent.com/hyenavia/cgt-scripts/main/assets/hyenavia-banner.png"
+local WEBHOOK_THUMB_URL  = "https://raw.githubusercontent.com/hyenavia/cgt-scripts/main/assets/mallow-mascot.png"
+local WEBHOOK_AVATAR_URL = "https://raw.githubusercontent.com/hyenavia/cgt-scripts/main/assets/hyenavia-mallow-avatar.jpg"
+local WEBHOOK_USERNAME   = "PNB — Hyenavia × Mallow"
 
 -- =============================================================================
 -- DEFAULT CONFIG SCHEMA
@@ -169,6 +171,11 @@ local S = {
   cheatReenableAt      = 0,
   cheatRecoverTry      = 0,
   lastCheatOnAt        = 0,
+  cheatVerifyAt        = 0,
+  verifyStartGems      = 0,
+  cheaterExp           = 0,
+  needBuyCheats        = false,
+  needStatusSync       = false,
 
   wrenchFor            = nil,
   wrenchTry            = 0,
@@ -800,6 +807,9 @@ local function applyStateTable(st)
       end
     end
   end
+  if type(st.cheaterExp) == "number" and st.cheaterExp > 1000000000 then
+    S.cheaterExp = math.floor(st.cheaterExp)
+  end
 end
 
 function Store.buildPayload(uid, includeState)
@@ -829,6 +839,7 @@ function Store.buildPayload(uid, includeState)
       kitSkipMon   = tostring(S.kitSkipMon or ""),
       kitSkipLv    = skipArr,
       buffExp      = buffMap,
+      cheaterExp   = (type(S.cheaterExp) == "number" and S.cheaterExp > 1000000000) and math.floor(S.cheaterExp) or 0,
     }
   end
   return Json.encode(doc, true)
@@ -847,6 +858,7 @@ function Store.loadProfile(uid)
   S.kitSkipMon   = ""
   S.kitSkipLv    = {}
   S.buffExp      = {}
+  S.cheaterExp   = 0
   S.dirtySaveAt  = nil
   S.scanBG       = nil
   S.overlayDirty = true
@@ -1031,6 +1043,7 @@ local EMOJI = {
   wl          = "<a:wl:1586029237582692524>",
   igems       = "<a:igems:1586030933361041529>",
   uws         = "<:uws:1586084965018243092>",
+  pass        = "<:pass:1586149505047208100>",
 }
 
 local EVENT_ICONS = {
@@ -1048,6 +1061,7 @@ local EVENT_ICONS = {
   ["RECONNECTED"]          = EMOJI.checkmark,
   ["MAGPLANT EMPTY"]       = EMOJI.magplant,
   ["CHEATS DISABLED"]      = EMOJI.warn,
+  ["CHEATS RENEWED"]       = EMOJI.pass,
   ["TEST ALERT"]           = EMOJI.wrench,
 }
 
@@ -1239,6 +1253,14 @@ function WH.sendStatus(forceNew, syncVerbose)
   if Cfg.MirrorPNB then modes[#modes + 1] = "Mirror" end
   modes[#modes + 1] = "Private"
   local setupTags = table.concat(modes, DOT)
+  local setupVal = "**" .. WH.convertLabel() .. "**" .. DOT .. setupTags
+  if type(S.cheaterExp) == "number" and S.cheaterExp > 1000000000 then
+    if S.cheaterExp > now then
+      setupVal = setupVal .. "\n" .. EMOJI.pass .. " Cheater <t:" .. math.floor(S.cheaterExp) .. ":R>"
+    else
+      setupVal = setupVal .. "\n" .. EMOJI.pass .. " Cheater `EXPIRED` " .. EMOJI.warn
+    end
+  end
 
   local desc = subline .. "\n\n"
     .. "> " .. EMOJI.dl .. " **" .. earnStr .. "** `" .. rateStr .. "`" .. DOT
@@ -1258,7 +1280,7 @@ function WH.sendStatus(forceNew, syncVerbose)
       { name = EMOJI.bgl .. " Locks (Inv)",       value = EMOJI.blgl .. " `" .. blk .. "`" .. DOT .. EMOJI.bgl .. " `" .. bgl .. "`" .. DOT .. EMOJI.dl .. " `" .. dl .. "`" .. DOT .. EMOJI.wl .. " `" .. wl .. "`", inline = false },
       { name = EMOJI.purple_gems .. " World Dropped", value = dropVal, inline = false },
       { name = EMOJI.consumable .. " Consumables", value = consLine, inline = false },
-      { name = EMOJI.wrench .. " Setup",          value = "**" .. WH.convertLabel() .. "**" .. DOT .. setupTags, inline = false },
+      { name = EMOJI.wrench .. " Setup",          value = setupVal, inline = false },
     },
     footer = {
       text = APP.name .. " v" .. APP.version .. DOT .. "Live PATCH",
@@ -1269,7 +1291,12 @@ function WH.sendStatus(forceNew, syncVerbose)
   embed.image = { url = WEBHOOK_IMAGE_URL }
   embed.thumbnail = { url = WEBHOOK_THUMB_URL }
 
-  local payload = Json.encode({ embeds = { embed } }, false)
+  local patchPayload = Json.encode({ embeds = { embed } }, false)
+  local postPayload  = Json.encode({
+    username   = WEBHOOK_USERNAME,
+    avatar_url = WEBHOOK_AVATAR_URL,
+    embeds     = { embed },
+  }, false)
   local baseUrl = rawUrl:gsub("%?.*$", ""):gsub("/+$", "")
   local msgID = tostring(S.statusMsgID or "")
   local whFile = Store.whName(S.userID)
@@ -1283,7 +1310,7 @@ function WH.sendStatus(forceNew, syncVerbose)
         ["User-Agent"]   = "Mozilla/5.0",
       }
       if msgID ~= "" and not forceNewBool then
-        local ok, r = pcall(MakeRequest, baseUrl .. "/messages/" .. msgID, "PATCH", hdr, payload, 10000)
+        local ok, r = pcall(MakeRequest, baseUrl .. "/messages/" .. msgID, "PATCH", hdr, patchPayload, 10000)
         if ok and r and not r.error and (tonumber(r.status) or 0) >= 200 and (tonumber(r.status) or 0) < 300 then
           return
         end
@@ -1293,7 +1320,7 @@ function WH.sendStatus(forceNew, syncVerbose)
           return
         end
       end
-      local ok, r = pcall(MakeRequest, baseUrl .. "?wait=true", "POST", hdr, payload, 10000)
+      local ok, r = pcall(MakeRequest, baseUrl .. "?wait=true", "POST", hdr, postPayload, 10000)
       if ok and r and not r.error and (tonumber(r.status) or 0) >= 200 and (tonumber(r.status) or 0) < 300 and r.content then
         local id = r.content:match('"id"%s*:%s*"(%d+)"')
         if id and canSave then
@@ -1310,7 +1337,7 @@ function WH.sendStatus(forceNew, syncVerbose)
   }
 
   if msgID ~= "" and not forceNewBool then
-    local ok, r = pcall(MakeRequest, baseUrl .. "/messages/" .. msgID, "PATCH", headers, payload, 10000)
+    local ok, r = pcall(MakeRequest, baseUrl .. "/messages/" .. msgID, "PATCH", headers, patchPayload, 10000)
     if ok and r and not r.error and (tonumber(r.status) or 0) >= 200 and (tonumber(r.status) or 0) < 300 then
       return true
     end
@@ -1325,7 +1352,7 @@ function WH.sendStatus(forceNew, syncVerbose)
     end
   end
 
-  local ok, r = pcall(MakeRequest, baseUrl .. "?wait=true", "POST", headers, payload, 10000)
+  local ok, r = pcall(MakeRequest, baseUrl .. "?wait=true", "POST", headers, postPayload, 10000)
   if ok and r and not r.error and (tonumber(r.status) or 0) >= 200 and (tonumber(r.status) or 0) < 300 and r.content then
     local id = r.content:match('"id"%s*:%s*"(%d+)"')
     if id then Store.saveStatusMsgID(id) end
@@ -1371,7 +1398,11 @@ function WH.sendEvent(title, desc, color, syncVerbose)
   local iso = utcIsoNow()
   if iso then embed.timestamp = iso end
 
-  local payloadTbl = { embeds = { embed } }
+  local payloadTbl = {
+    username   = WEBHOOK_USERNAME,
+    avatar_url = WEBHOOK_AVATAR_URL,
+    embeds     = { embed },
+  }
   if mention ~= "" then payloadTbl.content = mention end
   local body = Json.encode(payloadTbl, false)
 
@@ -1632,10 +1663,19 @@ local function isProfileDialog(s)
       or s:find("backpack slots.", 1, true) ~= nil
 end
 
+function Act.buyCheats()
+  if not Cfg.AutoBuyCheats then return false end
+  suppressProfile(3500)
+  SendPacket(2, "action|dialog_return\ndialog_name|buycheat\ndialog_name|cheats\nbuttonClicked|1\n")
+  return true
+end
+
 function Act.cheatOn()
   if not S.running then return end
   S.lastCheatOnAt = nowMs()
   S.cheatReenableAt = 0
+  S.cheatVerifyAt = nowMs() + 4500
+  S.verifyStartGems = getGems(true)
   suppressProfile(3500)
   SendPacket(2, "action|dialog_return\ndialog_name|cheats\n" ..
     "check_autofarm|1\ncheck_bfg|1\n" ..
@@ -1648,6 +1688,7 @@ end
 function Act.cheatOff()
   S.intentOffUntil = nowMs() + 4000
   S.cheatReenableAt = 0
+  S.cheatVerifyAt = 0
   suppressProfile(3500)
   SendPacket(2, "action|dialog_return\ndialog_name|cheats\n" ..
     "check_autofarm|0\ncheck_bfg|0\n" ..
@@ -1992,6 +2033,12 @@ local function parseBuffConsoleLine(raw)
       ids = {}
       if Cfg.ConsumeSongpyeon then ids[#ids + 1] = 1056 end
       if Cfg.ConsumeClover then ids[#ids + 1] = 528 end
+    elseif low:find("cheater", 1, true) and hasUnix and low:find("left", 1, true) then
+      local sec = parseModSec(low)
+      if sec > 0 then
+        S.cheaterExp = now + sec
+        Store.markDirty(1500)
+      end
     end
     if ids and #ids > 0 then
       if low:find("mod removed", 1, true) then
@@ -2017,32 +2064,56 @@ local function onVariant(var)
     return true
   elseif ev == "OnConsoleMessage" and s1 then
     parseBuffConsoleLine(s1)
-    local low = s1:lower()
+    local clean = s1:gsub("`.", "")
+    local low = clean:lower()
     if S.suppressKit and isKitFullMsg(low) then
       S.kitFull = true
       return true
-    elseif s1:find("Where would you like to go", 1, true) then
+    elseif clean:find("Where would you like to go", 1, true) then
       S.getRemote = false
       S.joinReq = true
     elseif low:find("you have been kicked", 1, true) or low:find("connection lost", 1, true) then
       S.kickTimes[#S.kickTimes + 1] = nowSec()
       S.getRemote = false
       S.joinReq = true
-    elseif low:find("cheat enabled: auto-bfg", 1, true) or low:find("cheat enabled: autofarm", 1, true) then
+    elseif low:find("cheat enabled: auto-bfg", 1, true)
+        or low:find("cheat enabled: autofarm", 1, true)
+        or low:find("auto-bfg mod added", 1, true)
+        or low:find("autofarm mod added", 1, true) then
+      S.cheatVerifyAt = 0
       S.cheatRecoverTry = 0
-    elseif S.running and S.phase == "PNB Active" and nowMs() > S.intentOffUntil
+      S.needBuyCheats = false
+    elseif S.running and (low:find("don't have cheat", 1, true)
+        or low:find("need to buy cheat", 1, true)
+        or low:find("cheat expired", 1, true)
+        or low:find("cheats expired", 1, true)) then
+      S.needBuyCheats = true
+      S.cheatVerifyAt = 0
+      if S.cheatReenableAt == 0 then S.cheatReenableAt = nowMs() + 1000 end
+    elseif S.running and S.getRemote and nowMs() > S.intentOffUntil
         and (low:find("cheat disabled: auto-bfg", 1, true)
           or low:find("cheat disabled: autofarm", 1, true)
           or low:find("cheater mod removed", 1, true)) then
       if S.cheatReenableAt == 0 and (nowMs() - S.lastCheatOnAt) >= 3000 then
         S.cheatReenableAt = nowMs() + 2500
       end
+      if S.cheaterExp > 0 and nowSec() >= (S.cheaterExp - 60) then
+        S.needBuyCheats = true
+      end
     elseif (low:find("kit", 1, true) and (low:find("level", 1, true) or low:find("unlock", 1, true) or low:find("leveled", 1, true)))
         or low:find("new kit", 1, true) then
       S.kitLvlUp = true
     end
   elseif ev == "OnTalkBubble" and type(v2) == "string" then
-    local bLow = v2:lower()
+    local bLow = v2:gsub("`.", ""):lower()
+    if S.running and (bLow:find("don't have cheat", 1, true)
+        or bLow:find("need to buy cheat", 1, true)
+        or bLow:find("cheat expired", 1, true)
+        or bLow:find("cheats expired", 1, true)) then
+      S.needBuyCheats = true
+      S.cheatVerifyAt = 0
+      if S.cheatReenableAt == 0 then S.cheatReenableAt = nowMs() + 1000 end
+    end
     if S.suppressKit then
       if isKitFullMsg(bLow) then
         S.kitFull = true
@@ -2070,6 +2141,12 @@ local function onVariant(var)
       end
     end
   elseif ev == "OnDialogRequest" and s1 then
+    if S.running and Cfg.AutoBuyCheats and s1:find("buycheat", 1, true) then
+      S.needBuyCheats = true
+      S.cheatVerifyAt = 0
+      if S.cheatReenableAt == 0 then S.cheatReenableAt = nowMs() + 800 end
+      return true
+    end
     if (S.running or nowMs() <= S.suppressProfileUntil) and nowMs() > S.manualWrenchUntil and isProfileDialog(s1) then
       return true
     end
@@ -2411,6 +2488,7 @@ function Session.run()
   S.getRemote, S.cheatOn, S.pendingOn, S.walkOffSent = false, false, false, false
   S.firstEmpty, S.lastEmpty = nil, 0
   S.intentOffUntil, S.cheatReenableAt, S.cheatRecoverTry, S.lastCheatOnAt = 0, 0, 0, 0
+  S.cheatVerifyAt, S.verifyStartGems, S.needBuyCheats, S.needStatusSync = 0, 0, false, false
   S.wrenchFor, S.wrenchTry, S.pathTry = nil, 0, 0
   S.wasInWorld = true
   S.overlayDirty = true
@@ -2418,9 +2496,7 @@ function Session.run()
 
   pcall(SetItemSelected, 18)
   pcall(EditToggle, "Ghost Fly", true)
-  if Cfg.AutoBuyCheats then
-    suppressProfile(3500)
-    SendPacket(2, "action|dialog_return\ndialog_name|buycheat\ndialog_name|cheats\nbuttonClicked|1\n")
+  if Act.buyCheats() then
     sleepWait(800, true)
   end
   if S.running and Cfg.AutoClaimKit then
@@ -2473,6 +2549,7 @@ function Session.run()
         S.firstEmpty, S.wrenchTry, S.pathTry = nil, 0, 0
         pcall(EditToggle, "Ghost Fly", true)
         Act.scanMag(false)
+        Act.checkStatusBuffs()
         WH.sendEvent("RECONNECTED", "Returned to **" .. S.worldName .. "** - resuming PNB.", 3066993)
       end
       goto continue
@@ -2559,22 +2636,50 @@ function Session.run()
           S.phase = "PNB Active"
           say("`2PNB started at (" .. Cfg.PnbX .. ", " .. Cfg.PnbY .. ")")
         end
+        if S.running and S.cheaterExp > 0 and nowSec() >= S.cheaterExp then
+          S.cheaterExp = 0
+          S.needBuyCheats = true
+          if S.cheatReenableAt == 0 then S.cheatReenableAt = nowMs() + 1000 end
+        end
+        if S.running and S.cheatVerifyAt > 0 and nowMs() >= S.cheatVerifyAt then
+          S.cheatVerifyAt = 0
+          if getGems(true) ~= S.verifyStartGems then
+            S.cheatRecoverTry = 0
+            S.needBuyCheats = false
+          else
+            S.needBuyCheats = true
+            S.cheatReenableAt = nowMs() + 500
+          end
+        end
+        if S.running and S.needStatusSync and S.cheatVerifyAt == 0 and S.cheatReenableAt == 0 then
+          S.needStatusSync = false
+          Act.checkStatusBuffs()
+        end
         if S.running and S.cheatReenableAt > 0 and nowMs() >= S.cheatReenableAt then
           S.cheatReenableAt = 0
           if S.cheatRecoverTry < 3 then
             S.cheatRecoverTry = S.cheatRecoverTry + 1
-            if Cfg.AutoBuyCheats and S.cheatRecoverTry >= 2 then
-              suppressProfile(3500)
-              SendPacket(2, "action|dialog_return\ndialog_name|buycheat\ndialog_name|cheats\nbuttonClicked|1\n")
-              sleepWait(700, true)
+            local bought = false
+            if Cfg.AutoBuyCheats and (S.needBuyCheats or S.cheatRecoverTry >= 2) then
+              bought = Act.buyCheats()
+              S.needBuyCheats = false
+              sleepWait(1000, true)
             end
             if S.running then
               Act.cheatOn()
-              say("`9Cheats disabled unexpectedly - re-enabling (" .. S.cheatRecoverTry .. "/3)")
+              if bought then
+                S.needStatusSync = true
+                say("`2Renewed cheats & resumed PNB (" .. S.cheatRecoverTry .. "/3)")
+                WH.sendEvent("CHEATS RENEWED", "Auto-bought cheats and resumed PNB in **" .. S.worldName .. "**.", 5763719)
+              else
+                say("`9Cheats disabled unexpectedly - re-enabling (" .. S.cheatRecoverTry .. "/3)")
+              end
             end
-          else
+          elseif S.cheatRecoverTry == 3 then
+            S.cheatRecoverTry = 4
+            S.cheatVerifyAt = 0
             say("`4Cheats kept disabling (3x) - manual check needed")
-            WH.sendEvent("CHEATS DISABLED", "Cheats turned off **3 times** in a row during PNB in **" .. S.worldName .. "**.", 15548997)
+            WH.sendEvent("CHEATS DISABLED", "Cheats failed to stay active after **3 retries** in **" .. S.worldName .. "**.", 15548997)
           end
         end
         if S.running then
