@@ -53,7 +53,7 @@ local Cfg = {
 
   -- Auto Convert ("off" | "wl" | "dl" | "bgl_tax")
   ConvertMode      = "wl",
-  MaxWLGems        = 1000000, -- 0 = unlimited
+  TriggerWLGems    = 20000,
   TriggerDLGems    = 200000,
   TriggerBGLGems   = 22000000,
 
@@ -68,6 +68,7 @@ local Cfg = {
   StatusWebhookUrl = "",
   EventWebhookUrl  = "",
   WebhookImageUrl  = "https://raw.githubusercontent.com/hyenavia/cgt-scripts/main/assets/hyenavia-banner.png",
+  WebhookThumbUrl  = "https://raw.githubusercontent.com/hyenavia/cgt-scripts/main/assets/mallow-mascot.png",
   DiscordID        = "",
   WebhookInterval  = 300, -- 5 minutes
 }
@@ -195,6 +196,7 @@ local S = {
   lastKitChk           = 0,
 
   lowWarned            = {},
+  buffExp              = {},
   lastLowChk           = 0,
   lastWH               = 0,
   lastUI               = 0,
@@ -752,13 +754,17 @@ local function normalizeCfg()
   Cfg.DelayTake       = clamp(toint(Cfg.DelayTake), 200, 10000)
   Cfg.DonoTriggerBGL  = clamp(toint(Cfg.DonoTriggerBGL), 1, 240)
   Cfg.DonoAmount      = clamp(toint(Cfg.DonoAmount), 0, 240)
-  Cfg.MaxWLGems       = math.max(0, toint(Cfg.MaxWLGems))
+  Cfg.TriggerWLGems   = math.max(20000, toint(Cfg.TriggerWLGems))
   Cfg.WebhookInterval = clamp(toint(Cfg.WebhookInterval), 15, 3600)
   Cfg.WorldConsume    = tostring(Cfg.WorldConsume or ""):gsub("%s+", ""):upper()
   Cfg.DonoWorld       = tostring(Cfg.DonoWorld or ""):gsub("%s+", ""):upper()
   Cfg.StatusWebhookUrl = tostring(Cfg.StatusWebhookUrl or ""):gsub("%s+", "")
   Cfg.EventWebhookUrl  = tostring(Cfg.EventWebhookUrl or ""):gsub("%s+", "")
   Cfg.WebhookImageUrl  = tostring(Cfg.WebhookImageUrl or ""):gsub("%s+", "")
+  if Cfg.WebhookImageUrl == "https://raw.githubusercontent.com/hyenavia/cgt-scripts/main/assets/pnb-banner.gif" then
+    Cfg.WebhookImageUrl = "https://raw.githubusercontent.com/hyenavia/cgt-scripts/main/assets/hyenavia-banner.png"
+  end
+  Cfg.WebhookThumbUrl  = tostring(Cfg.WebhookThumbUrl or ""):gsub("%s+", "")
   Cfg.DiscordID        = tostring(Cfg.DiscordID or ""):gsub("%D", "")
   if not CONVERT_INDEX[Cfg.ConvertMode] then
     Cfg.ConvertMode = "wl"
@@ -789,6 +795,15 @@ local function applyStateTable(st)
       if n then S.kitSkipLv[math.floor(n)] = true end
     end
   end
+  if type(st.buffExp) == "table" then
+    S.buffExp = {}
+    for k, v in pairs(st.buffExp) do
+      local id, ts = tonumber(k), tonumber(v)
+      if id and ts and ts > 1000000000 then
+        S.buffExp[math.floor(id)] = math.floor(ts)
+      end
+    end
+  end
 end
 
 function Store.buildPayload(uid, includeState)
@@ -807,10 +822,17 @@ function Store.buildPayload(uid, includeState)
       if flag then skipArr[#skipArr + 1] = lv end
     end
     table.sort(skipArr)
+    local buffMap = {}
+    for id, ts in pairs(S.buffExp) do
+      if type(ts) == "number" and ts > 1000000000 then
+        buffMap[tostring(id)] = math.floor(ts)
+      end
+    end
     doc.state = {
       lastKitMonth = tostring(S.lastKitMonth or ""),
       kitSkipMon   = tostring(S.kitSkipMon or ""),
       kitSkipLv    = skipArr,
+      buffExp      = buffMap,
     }
   end
   return Json.encode(doc, true)
@@ -828,6 +850,7 @@ function Store.loadProfile(uid)
   S.lastKitMonth = ""
   S.kitSkipMon   = ""
   S.kitSkipLv    = {}
+  S.buffExp      = {}
   S.dirtySaveAt  = nil
   S.scanBG       = nil
   S.overlayDirty = true
@@ -1011,6 +1034,7 @@ local EMOJI = {
   dl          = "<a:dl:1586029162685272084>",
   wl          = "<a:wl:1586029237582692524>",
   igems       = "<a:igems:1586030933361041529>",
+  uws         = "<:uws:1586084965018243092>",
 }
 
 local EVENT_ICONS = {
@@ -1045,6 +1069,7 @@ local EVENT_PING = {
 local DOT     = " \u{00B7} "
 local BUL_ON  = "\u{25CF}"
 local BUL_OFF = "\u{25CB}"
+local APPROX  = "\u{2248}"
 
 local WH = {}
 
@@ -1101,15 +1126,36 @@ function WH.magGauge(idx, total)
   return idx .. "/" .. total
 end
 
-function WH.consChip(icon, label, enabled, qty)
+function WH.calcDroppedWorth()
+  local bg = objCount(S.bGemID)
+  local pg = objCount(S.pGemID)
+  local ig = objCount(S.iGemID)
+  local rg = objCount(112)
+  local totalGems = rg + (bg * 900) + (ig * 90000)
+  local totalWL = math.floor(totalGems / 2000)
+  local bgl = math.floor(totalWL / 10000)
+  local dl  = math.floor((totalWL % 10000) / 100)
+  local wl  = totalWL % 100
+  local parts = {}
+  if bgl > 0 then parts[#parts + 1] = EMOJI.bgl .. " `" .. bgl .. "`" end
+  if dl > 0 or bgl > 0 then parts[#parts + 1] = EMOJI.dl .. " `" .. dl .. "`" end
+  parts[#parts + 1] = EMOJI.wl .. " `" .. wl .. "`"
+  local uws = math.floor(pg / 100)
+  return bg, pg, ig, totalGems, table.concat(parts, " "), uws
+end
+
+function WH.consChip(icon, label, enabled, qty, expTs)
   if not enabled then
     return icon .. " " .. label .. " `OFF`", false
   end
   local n = math.max(0, toint(qty))
-  if n <= Cfg.MinStock then
-    return icon .. " " .. label .. " `" .. n .. "` " .. EMOJI.warn, true
+  local isLow = (n <= Cfg.MinStock)
+  local out = icon .. " " .. label .. " `" .. n .. "`"
+  if isLow then out = out .. " " .. EMOJI.warn end
+  if type(expTs) == "number" and expTs > nowSec() then
+    out = out .. " (<t:" .. math.floor(expTs) .. ":R>)"
   end
-  return icon .. " " .. label .. " `" .. n .. "`", false
+  return out, isLow
 end
 
 function WH.statusStyle(hasLowStock)
@@ -1165,12 +1211,19 @@ function WH.sendStatus(forceNew, syncVerbose)
   local gpm = rt > 0 and math.floor((earnedG / rt) * 60) or 0
   local wn = (S.worldName ~= "" and S.worldName) or (worldInfo(false) and worldInfo(false).name or "Lobby")
 
-  local cArroz, lowA = WH.consChip(EMOJI.arroz, "Arroz", Cfg.ConsumeArroz, invCount(4604))
-  local cSong, lowS  = WH.consChip(EMOJI.song, "Song", Cfg.ConsumeSongpyeon, invCount(1056))
-  local cEggs, lowE  = WH.consChip(EMOJI.eggs, "Eggs", Cfg.ConsumeEggs, invCount(1474))
-  local cClov, lowC  = WH.consChip(EMOJI.clover, "Clover", Cfg.ConsumeClover, invCount(528))
+  local cArroz, lowA = WH.consChip(EMOJI.arroz, "Arroz", Cfg.ConsumeArroz, invCount(4604), S.buffExp[4604])
+  local cSong, lowS  = WH.consChip(EMOJI.song, "Song", Cfg.ConsumeSongpyeon, invCount(1056), S.buffExp[1056])
+  local cEggs, lowE  = WH.consChip(EMOJI.eggs, "Eggs", Cfg.ConsumeEggs, invCount(1474), S.buffExp[1474])
+  local cClov, lowC  = WH.consChip(EMOJI.clover, "Clover", Cfg.ConsumeClover, invCount(528), S.buffExp[528])
   local hasLowStock  = lowA or lowS or lowE or lowC
-  local consLine     = table.concat({ cArroz, cSong, cEggs, cClov }, DOT)
+  local consLine     = cArroz .. DOT .. cSong .. "\n" .. cEggs .. DOT .. cClov
+
+  local bgCnt, pgCnt, igCnt, dropGems, dropWorth, dropUws = WH.calcDroppedWorth()
+  local dropVal = EMOJI.bgems .. " `" .. fmtNum(bgCnt) .. "`" .. DOT
+    .. EMOJI.pgems .. " `" .. fmtNum(pgCnt) .. "`" .. DOT
+    .. EMOJI.igems .. " `" .. fmtNum(igCnt) .. "`\n"
+    .. EMOJI.gems .. " `" .. fmtNum(dropGems) .. "`\n"
+    .. APPROX .. " " .. dropWorth .. DOT .. EMOJI.uws .. " `" .. fmtNum(dropUws) .. "`"
 
   local color, statusIcon, statusLabel = WH.statusStyle(hasLowStock)
   local hasUnix = (os and type(os.time) == "function" and now > 1000000000)
@@ -1207,7 +1260,7 @@ function WH.sendStatus(forceNew, syncVerbose)
       { name = EMOJI.magplant .. " Magplant",     value = "`" .. WH.magGauge(S.magIdx, #S.mag) .. "`\nBG `" .. Cfg.BackgroundID .. "`", inline = true },
       { name = EMOJI.timer .. " Runtime",         value = "`" .. fmtTime(rt) .. "`\n" .. statusLabel, inline = true },
       { name = EMOJI.bgl .. " Locks (Inv)",       value = EMOJI.blgl .. " `" .. blk .. "`" .. DOT .. EMOJI.bgl .. " `" .. bgl .. "`\n" .. EMOJI.dl .. " `" .. dl .. "`" .. DOT .. EMOJI.wl .. " `" .. wl .. "`", inline = true },
-      { name = EMOJI.purple_gems .. " World Dropped", value = EMOJI.bgems .. " `" .. fmtNum(objCount(S.bGemID)) .. "`" .. DOT .. EMOJI.pgems .. " `" .. fmtNum(objCount(S.pGemID)) .. "`\n" .. EMOJI.igems .. " `" .. fmtNum(objCount(S.iGemID)) .. "`", inline = true },
+      { name = EMOJI.purple_gems .. " World Dropped", value = dropVal, inline = true },
       { name = EMOJI.wrench .. " Setup",          value = "**" .. WH.convertLabel() .. "**\n" .. setupTags, inline = true },
       { name = EMOJI.consumable .. " Consumables", value = consLine, inline = false },
     },
@@ -1219,6 +1272,8 @@ function WH.sendStatus(forceNew, syncVerbose)
   if iso then embed.timestamp = iso end
   local imgUrl = tostring(Cfg.WebhookImageUrl or ""):gsub("^%s+", ""):gsub("%s+$", "")
   if imgUrl:match("^https?://") then embed.image = { url = imgUrl } end
+  local thumbUrl = tostring(Cfg.WebhookThumbUrl or ""):gsub("^%s+", ""):gsub("%s+$", "")
+  if thumbUrl:match("^https?://") then embed.thumbnail = { url = thumbUrl } end
 
   local payload = Json.encode({ embeds = { embed } }, false)
   local baseUrl = rawUrl:gsub("%?.*$", ""):gsub("/+$", "")
@@ -1607,6 +1662,11 @@ function Act.cheatOff()
     "check_lonely|0\ncheck_ignoreo|0\ncheck_ignoref|0")
 end
 
+function Act.checkStatusBuffs()
+  if not inWorld() then return end
+  SendPacket(2, "action|input\n|text|/status")
+end
+
 function Act.joinWorld(world, waitMs)
   if not world or world == "" then return false end
   local now = nowMs()
@@ -1683,8 +1743,7 @@ function Act.autoConvert()
   end
 
   if Cfg.ConvertMode == "wl" then
-    local underCap = (Cfg.MaxWLGems <= 0) or (gems < Cfg.MaxWLGems)
-    if gems >= 20000 and underCap and wl < 100 then
+    if gems >= Cfg.TriggerWLGems and wl < 100 then
       SendPacket(2, "action|buy\nitem|buy_worldlockpack")
     end
   elseif Cfg.ConvertMode == "dl" then
@@ -1915,6 +1974,47 @@ local function dialogAt(s, x, y)
   return dx and dy and tonumber(dx) == x and tonumber(dy) == y
 end
 
+local function parseModSec(str)
+  local days  = tonumber(str:match("(%d+)%s*days?"))  or 0
+  local hours = tonumber(str:match("(%d+)%s*hours?")) or 0
+  local mins  = tonumber(str:match("(%d+)%s*mins?"))  or 0
+  local secs  = tonumber(str:match("(%d+)%s*secs?"))  or 0
+  return days * 86400 + hours * 3600 + mins * 60 + secs
+end
+
+local function parseBuffConsoleLine(raw)
+  local clean = tostring(raw or ""):gsub("`.", "")
+  if clean == "" then return end
+  local now = nowSec()
+  local hasUnix = (os and type(os.time) == "function" and now > 1000000000)
+  for line in clean:gmatch("[^\r\n]+") do
+    local low = line:lower()
+    local ids = nil
+    if low:find("food: breaking gems", 1, true) then
+      ids = { 4604 }
+    elseif low:find("xp bonus", 1, true) then
+      ids = { 1474 }
+    elseif low:find("lucky!", 1, true) then
+      ids = {}
+      if Cfg.ConsumeSongpyeon then ids[#ids + 1] = 1056 end
+      if Cfg.ConsumeClover then ids[#ids + 1] = 528 end
+    end
+    if ids and #ids > 0 then
+      if low:find("mod removed", 1, true) then
+        for _, id in ipairs(ids) do S.buffExp[id] = nil end
+        Store.markDirty(1500)
+      elseif hasUnix and low:find("left", 1, true) then
+        local sec = parseModSec(low)
+        if sec > 0 then
+          local exp = now + sec
+          for _, id in ipairs(ids) do S.buffExp[id] = exp end
+          Store.markDirty(1500)
+        end
+      end
+    end
+  end
+end
+
 local function onVariant(var)
   local ev, v1, v2 = var[0], var[1], var[2]
   local s1 = type(v1) == "string" and v1 or nil
@@ -1922,6 +2022,7 @@ local function onVariant(var)
   if ev == "OnSDBroadcast" then
     return true
   elseif ev == "OnConsoleMessage" and s1 then
+    parseBuffConsoleLine(s1)
     local low = s1:lower()
     if S.suppressKit and isKitFullMsg(low) then
       S.kitFull = true
@@ -2205,7 +2306,7 @@ function UIApp.build()
         value = CONVERT_INDEX[Cfg.ConvertMode] or 2,
       })
       Bound["cb_cv"] = { key = "ConvertMode", kind = "combo_cv" }
-      field("MaxWLGems",      "WL Max Gems (0=no limit)", "int")
+      field("TriggerWLGems",  "WL Trigger Gems (>=20k)", "int")
       check("AutoPutBGL", "Auto Put BGL -> Donation Box")
       field("DonoWorld",      "Dono World (blank=same)", "str_upper")
       field("DonoTriggerBGL", "When BGL >=", "int")
@@ -2227,6 +2328,7 @@ function UIApp.build()
       field("StatusWebhookUrl", "Status URL (PATCH)", "str")
       field("EventWebhookUrl",  "Event URL (POST)", "str")
       field("WebhookImageUrl",  "Embed Image URL", "str")
+      field("WebhookThumbUrl",  "Embed Thumb URL", "str")
       field("DiscordID",        "Discord User ID", "str")
       field("WebhookInterval",  "Interval (sec)", "int")
       btn("b_test_wh",  "Test Webhooks",  function() S.reqTestWH = true end)
@@ -2266,7 +2368,7 @@ local function onUI(id, event, value)
       if b.key == "DelayTake" then Cfg.DelayTake = clamp(Cfg.DelayTake, 200, 10000) end
       if b.key == "DonoTriggerBGL" then Cfg.DonoTriggerBGL = clamp(Cfg.DonoTriggerBGL, 1, 240) end
       if b.key == "DonoAmount" then Cfg.DonoAmount = clamp(Cfg.DonoAmount, 0, 240) end
-      if b.key == "MaxWLGems" then Cfg.MaxWLGems = math.max(0, Cfg.MaxWLGems) end
+      if b.key == "TriggerWLGems" then Cfg.TriggerWLGems = math.max(20000, Cfg.TriggerWLGems) end
       if b.key == "WebhookInterval" then Cfg.WebhookInterval = clamp(Cfg.WebhookInterval, 15, 3600) end
     end
   elseif b.kind == "str_upper" then
@@ -2335,6 +2437,8 @@ function Session.run()
   end
 
   Act.cheatOff()
+  Act.checkStatusBuffs()
+  sleepWait(500, true)
   WH.sendEvent("SCRIPT STARTED", "Session started with **" .. #S.mag .. " magplant(s)** (" .. WH.convertLabel() .. ").", 5763719)
   WH.sendStatus(false)
   S.lastWH = nowSec()
@@ -2609,6 +2713,10 @@ while true do
 
   if S.reqTestWH then
     S.reqTestWH = false
+    if inWorld() then
+      Act.checkStatusBuffs()
+      Sleep(500)
+    end
     local okS = WH.sendStatus(false, true)
     local okE = WH.sendEvent("TEST ALERT", "Dual webhook connection verified.", 3447003, true)
     if okS or okE then
