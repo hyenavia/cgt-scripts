@@ -1,0 +1,13 @@
+{
+  "version": 2,
+  "scripts": [
+    {
+      "slug": "pnb_cgt",
+      "name": "PNB CGT",
+      "tag": "v1.55",
+      "desc": "Personal Private BFG with per-account JSON config & async webhooks.",
+      "client": "cgt",
+      "url": "https://raw.githubusercontent.com/hyenavia/cgt-scripts/main/PNB%20CGT%20by%20Hyenavia.lua"
+    }
+  ]
+}
