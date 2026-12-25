@@ -179,6 +179,9 @@ local S = {
   lastJoin             = -1e9,
 
   suppressKit          = false,
+  suppressProfileUntil = 0,
+  suppressDonoUntil    = 0,
+  manualWrenchUntil    = 0,
   kitSeen              = false,
   kitTargets           = {},
   kitLocked            = false,
@@ -1376,8 +1379,22 @@ function Act.wrench(x, y, try)
   rawPkt({ type = 3, flags = (try % 3 == 0) and 48 or 32, value = 32, px = x, py = y, x = px, y = py })
 end
 
+local function suppressProfile(ms)
+  S.suppressProfileUntil = math.max(S.suppressProfileUntil, nowMs() + (ms or 3500))
+end
+
+local function isProfileDialog(s)
+  return s:find("end_dialog|popup", 1, true) ~= nil
+      or s:find("Personalize Player Profile", 1, true) ~= nil
+      or s:find("Wrench Customization", 1, true) ~= nil
+      or s:find("Black Backpack", 1, true) ~= nil
+      or s:find("Card Battle Level", 1, true) ~= nil
+      or s:find("backpack slots.", 1, true) ~= nil
+end
+
 function Act.cheatOn()
   if not S.running then return end
+  suppressProfile(3500)
   SendPacket(2, "action|dialog_return\ndialog_name|cheats\n" ..
     "check_autofarm|1\ncheck_bfg|1\n" ..
     "check_autobuff|" .. (Cfg.AutoBuff and 1 or 0) .. "\n" ..
@@ -1387,6 +1404,7 @@ function Act.cheatOn()
 end
 
 function Act.cheatOff()
+  suppressProfile(3500)
   SendPacket(2, "action|dialog_return\ndialog_name|cheats\n" ..
     "check_autofarm|0\ncheck_bfg|0\n" ..
     "check_autobuff|0\ncheck_autoremote|0\n" ..
@@ -1419,6 +1437,7 @@ function Act.suckBGems(force)
     if known and S.suckBase > 0 and cnt >= S.suckBase and (t - S.lastSuck) < Cfg.SuckCooldown * 3 then return end
   end
   S.lastSuck, S.suckBase = t, math.max(cnt, 0)
+  suppressProfile(3500)
   local ok, me = pcall(GetLocal)
   local nid = (ok and type(me) == "table" and me.netid ~= -1) and toint(me.netid) or nil
   SendPacket(2, "action|dialog_return\ndialog_name|popup\n" ..
@@ -1434,7 +1453,7 @@ function Act.dontDropGuard()
   local total = objCount(S.bGemID) + objCount(S.pGemID) + objCount(S.iGemID) + objCount(112)
   local grew = S.lastGemObjs > 0 and total > S.lastGemObjs
   S.lastGemObjs = total
-  if grew or (t - S.lastDDForce) >= 120000 then
+  if grew or (t - S.lastDDForce) >= 300000 then
     S.lastDDForce = t
     Act.cheatOn()
   end
@@ -1442,6 +1461,7 @@ end
 
 function Act.bankDeposit(amt)
   if amt <= 0 then return end
+  suppressProfile(3500)
   SendPacket(2, "action|dialog_return\ndialog_name|bank_deposit\nbgl_count|" .. toint(amt))
   S.lastBankDep = nowMs()
   S.movedOutDL = S.movedOutDL + (toint(amt) * 100)
@@ -1476,6 +1496,7 @@ function Act.autoConvert()
     SendPacket(2, tel .. "bglconvert")
     return
   elseif bgl >= 100 and blk < 250 and not holdDono and (not Cfg.AutoPutBGL or bgl < Cfg.DonoTriggerBGL) then
+    suppressProfile(3500)
     SendPacket(2, "action|dialog_return\ndialog_name|info_box\nbuttonClicked|make_bgl")
     return
   end
@@ -1521,13 +1542,15 @@ function Act.putBGL(manual)
   end
 
   local lx, ly = myPos()
-  if (not same) or not lx or (math.abs(lx - Cfg.DonoX) + math.abs(ly - Cfg.DonoY) > 2) then
-    if not Nav.walkGhost(Cfg.DonoX, Cfg.DonoY, true) then
+  if (not same) or not lx or (math.abs(lx - Cfg.DonoX) + math.abs(ly - Cfg.DonoY) > 2) or (lx == Cfg.DonoX and ly == Cfg.DonoY) then
+    if not Nav.walkGhost(Cfg.DonoX, Cfg.DonoY - 1, true) then
       Nav.walkGhost(Cfg.DonoX - 1, Cfg.DonoY, true)
     end
     sleepWait(350, false)
   end
 
+  suppressProfile(3500)
+  S.suppressDonoUntil = nowMs() + 3000
   Act.wrench(Cfg.DonoX, Cfg.DonoY, 1)
   sleepWait(400, false)
   SendPacket(2, "action|dialog_return\ndialog_name|donate_item\nx|" .. Cfg.DonoX .. "|\ny|" .. Cfg.DonoY ..
@@ -1758,34 +1781,51 @@ local function onVariant(var)
         S.getRemote = false
       end
     end
-  elseif ev == "OnDialogRequest" and S.suppressKit and s1 then
-    if s1:find("staticYellowFrame", 1, true) then
-      local found = {}
-      for lv in s1:gmatch("add_button_with_icon|kit_lv(%d+)|[^|]*|staticYellowFrame") do
-        found[#found + 1] = tonumber(lv)
-      end
-      if #found > 0 then
-        S.kitTargets = found
-        S.kitSeen = true
-      end
+  elseif ev == "OnDialogRequest" and s1 then
+    if (S.running or nowMs() <= S.suppressProfileUntil) and nowMs() > S.manualWrenchUntil and isProfileDialog(s1) then
+      return true
     end
-    return true
-  elseif ev == "OnDialogRequest" and S.running and not S.getRemote and s1 then
-    local cur = S.mag[S.magIdx]
-    if cur and dialogAt(s1, cur.x, cur.y) then
-      S.wrenchTry, S.pathTry = 0, 0
-      if s1:find("ACTIVE", 1, true) then
-        if s1:find("Seed", 1, true) then
+    if nowMs() <= S.suppressDonoUntil and s1:find("donate_item", 1, true) then
+      return true
+    end
+    if S.suppressKit then
+      if s1:find("staticYellowFrame", 1, true) then
+        local found = {}
+        for lv in s1:gmatch("add_button_with_icon|kit_lv(%d+)|[^|]*|staticYellowFrame") do
+          found[#found + 1] = tonumber(lv)
+        end
+        if #found > 0 then
+          S.kitTargets = found
+          S.kitSeen = true
+        end
+      end
+      return true
+    end
+    if S.running and not S.getRemote then
+      local cur = S.mag[S.magIdx]
+      if cur and dialogAt(s1, cur.x, cur.y) then
+        S.wrenchTry, S.pathTry = 0, 0
+        if s1:find("ACTIVE", 1, true) then
+          if s1:find("Seed", 1, true) then
+            S.magIdx = (S.magIdx == #S.mag) and 1 or (S.magIdx + 1)
+            S.overlayDirty = true
+          else
+            SendPacket(2, "action|dialog_return\ndialog_name|magplant_edit\nx|" .. cur.x .. "|\ny|" .. cur.y .. "|\nbuttonClicked|getRemote\n")
+          end
+        elseif s1:find("DISABLED", 1, true) or s1:find("The machine is disabled.", 1, true) then
           S.magIdx = (S.magIdx == #S.mag) and 1 or (S.magIdx + 1)
           S.overlayDirty = true
-        else
-          SendPacket(2, "action|dialog_return\ndialog_name|magplant_edit\nx|" .. cur.x .. "|\ny|" .. cur.y .. "|\nbuttonClicked|getRemote\n")
         end
-      elseif s1:find("DISABLED", 1, true) or s1:find("The machine is disabled.", 1, true) then
-        S.magIdx = (S.magIdx == #S.mag) and 1 or (S.magIdx + 1)
-        S.overlayDirty = true
+        return true
       end
     end
+  end
+  return false
+end
+
+local function onSendPacket(_kind, text)
+  if type(text) == "string" and text:find("action|wrench", 1, true) then
+    S.manualWrenchUntil = nowMs() + 4000
   end
   return false
 end
@@ -2081,12 +2121,15 @@ function Session.run()
   S.getRemote, S.cheatOn, S.pendingOn, S.walkOffSent = false, false, false, false
   S.firstEmpty, S.lastEmpty, S.needReassert = nil, 0, false
   S.wrenchFor, S.wrenchTry, S.pathTry = nil, 0, 0
+  S.lastDDChk, S.lastDDForce = nowMs(), nowMs()
   S.wasInWorld = true
   S.overlayDirty = true
   S.phase = "Starting"
 
+  pcall(SetItemSelected, 18)
   pcall(EditToggle, "Ghost Fly", true)
   if Cfg.AutoBuyCheats then
+    suppressProfile(3500)
     SendPacket(2, "action|dialog_return\ndialog_name|buycheat\ndialog_name|cheats\nbuttonClicked|1\n")
     sleepWait(800, true)
   end
@@ -2246,6 +2289,7 @@ function Session.run()
           S.phase = "Mag #" .. S.magIdx
           if Nav.walkGhost(m.x, m.y - 1, false) then
             S.wrenchTry = S.wrenchTry + 1
+            suppressProfile(3500)
             Act.wrench(m.x, m.y, S.wrenchTry)
             sleepWait(1200, true)
           else
@@ -2282,6 +2326,7 @@ say("`2" .. APP.name .. " v" .. APP.version .. " - Made by " .. APP.author .. " 
 UIApp.build()
 
 Script.On("OnVariant", "pnb_var", onVariant)
+Script.On("OnSendPacket", "pnb_send", onSendPacket)
 Script.On("OnSendPacketRaw", "pnb_raw", onRaw)
 Script.On("OnWorldChanged", "pnb_world", onWorldChanged)
 Script.On("OnUI", "pnb_ui", onUI)
