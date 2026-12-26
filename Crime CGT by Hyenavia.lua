@@ -24,7 +24,7 @@ local MAX_VILLAIN_ROWS = 10
 local VILLAIN_DATA = {
   ["Almighty Seth"]    = { 2326, 2328 },
   ["Devil Ham"]        = { 2310, 2316, 2328 },
-  ["Professor Pummel"] = { 2294, 2296, 2304 },
+  ["Professor Pummel"] = { 2294, 2296 },
   ["Shockinator"]      = { 2324, 2326 },
   ["Z. Everett Koop"]  = { 2294, 2296 },
   ["Big Bertha"]       = { 2294, 2300 },
@@ -43,6 +43,13 @@ local VILLAIN_DATA = {
 }
 
 local RANDOM_CARDS = { 2304, 2330, 2342, 2328, 2316 }
+
+local ALL_SUPERPOWER_CARDS = {
+  2292, 2294, 2296, 2298, 2300,
+  2308, 2310, 2312, 2314, 2316,
+  2320, 2322, 2324, 2326, 2328,
+  2332, 2334, 2336, 2338, 2340,
+}
 
 -- =============================================================================
 -- DEFAULT CONFIG SCHEMA
@@ -1018,15 +1025,19 @@ local function buildDeckFor(villainName)
     end
   end
 
-  local idx = 1
-  while #deck < 5 and idx <= #RANDOM_CARDS do
-    local rc = RANDOM_CARDS[idx]
-    if not seen[rc] then
-      seen[rc] = true
-      deck[#deck + 1] = rc
-      usedRandom[#usedRandom + 1] = rc
+  if #deck < 5 then
+    for _, id in ipairs(ALL_SUPERPOWER_CARDS) do
+      if #deck >= 5 then break end
+      if not seen[id] and invCount(id, false) > 0 then
+        seen[id] = true
+        deck[#deck + 1] = id
+        usedRandom[#usedRandom + 1] = id
+      end
     end
-    idx = idx + 1
+  end
+
+  if #deck < 5 then
+    return nil, nil, nil, "Need 5 unique superpower cards in inventory"
   end
 
   return deck, requiredCards, usedRandom, nil
