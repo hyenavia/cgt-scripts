@@ -56,6 +56,22 @@
       "desc": "Auto Fish with bait search, configurable target tile, top 10 fastest stats & Live PATCH webhook.",
       "client": "cgt",
       "url": "https://raw.githubusercontent.com/hyenavia/cgt-scripts/main/Fish%20CGT%20by%20Hyenavia.lua"
+    },
+    {
+      "slug": "setmag_cgt",
+      "name": "SetMag CGT",
+      "tag": "v1.55",
+      "desc": "Auto set unassigned Magplants to any item ID/name with optional BG filter & JSON profiles.",
+      "client": "cgt",
+      "url": "https://raw.githubusercontent.com/hyenavia/cgt-scripts/main/SetMag%20CGT%20by%20Hyenavia.lua"
+    },
+    {
+      "slug": "converter_cgt",
+      "name": "Converter CGT",
+      "tag": "v1.55",
+      "desc": "All-in-one converter: Gems->DL/BGL, PGems/Tax->UWS, Tax->GToken & Activity Shop purchase.",
+      "client": "cgt",
+      "url": "https://raw.githubusercontent.com/hyenavia/cgt-scripts/main/Converter%20CGT%20by%20Hyenavia.lua"
     }
   ]
 }

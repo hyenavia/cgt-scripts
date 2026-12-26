@@ -20,9 +20,9 @@ local WEBHOOK_USERNAME   = "Fish — Hyenavia × Mallow"
 
 local WIN = "fish_hyenavia_cgt"
 
-local TARGET_MODES  = { "right", "left", "custom" }
-local TARGET_LABELS = { "Right (+1, +1)", "Left (-1, +1)", "Custom Tile" }
-local TARGET_INDEX  = { right = 1, left = 2, custom = 3 }
+local TARGET_MODES  = { "right", "left", "auto", "custom" }
+local TARGET_LABELS = { "Right (+1, +1)", "Left (-1, +1)", "Auto (Follow Facing)", "Custom Tile" }
+local TARGET_INDEX  = { right = 1, left = 2, auto = 3, custom = 4 }
 
 -- =============================================================================
 -- DEFAULT CONFIG SCHEMA
@@ -75,6 +75,9 @@ local S = {
 
   running       = false,
   waiting       = false,
+  needReel      = false,
+  activeTx      = nil,
+  activeTy      = nil,
   phase         = "Idle",
   castCount     = 0,
   castStartMs   = 0,
@@ -896,15 +899,37 @@ end
 -- =============================================================================
 local function getTargetTile()
   local okMe, me = pcall(GetLocal)
-  if not okMe or type(me) ~= "table" or not me.pos then return nil, nil end
-  local px = math.floor(me.pos.x / 32)
-  local py = math.floor(me.pos.y / 32)
+  if not okMe or type(me) ~= "table" or not me.pos then return nil, nil, 0 end
+  local px = math.floor((me.pos.x + 10) / 32)
+  local py = math.floor((me.pos.y + 15) / 32)
   if Cfg.TargetMode == "left" then
-    return px - 1, py + 1
+    return px - 1, py + 1, 16
+  elseif Cfg.TargetMode == "auto" then
+    if me.isleft then
+      return px - 1, py + 1, 16
+    end
+    return px + 1, py + 1, 0
   elseif Cfg.TargetMode == "custom" then
-    return Cfg.TargetX, Cfg.TargetY
+    return Cfg.TargetX, Cfg.TargetY, (Cfg.TargetX < px) and 16 or 0
   end
-  return px + 1, py + 1
+  return px + 1, py + 1, 0
+end
+
+local function reelFish()
+  local okMe, me = pcall(GetLocal)
+  if not okMe or type(me) ~= "table" or me.netid == -1 or not me.pos then return end
+  local tx, ty, flags = S.activeTx, S.activeTy, 0
+  if not tx or not ty then
+    tx, ty, flags = getTargetTile()
+  else
+    local px = math.floor((me.pos.x + 10) / 32)
+    flags = (tx < px) and 16 or 0
+  end
+  if not tx then return end
+  rawPkt({ type = 3, flags = flags, value = Cfg.BaitID, px = tx, py = ty, x = me.pos.x, y = me.pos.y })
+  S.needReel = false
+  S.nextCastAt = nowMs() + Cfg.RecastDelayMs
+  S.phase = "Recasting..."
 end
 
 local function startCast()
@@ -919,6 +944,9 @@ local function startCast()
     else
       S.running = false
       S.waiting = false
+      S.needReel = false
+      S.activeTx = nil
+      S.activeTy = nil
       S.phase = "Out of bait"
       say("`4Out of bait (" .. itemName(Cfg.BaitID) .. ")")
       overlay("`4Out of bait!")
@@ -927,11 +955,14 @@ local function startCast()
     end
   end
 
-  local tx, ty = getTargetTile()
+  local tx, ty, flags = getTargetTile()
   if not tx then return end
-  rawPkt({ type = 3, value = Cfg.BaitID, px = tx, py = ty, x = me.pos.x, y = me.pos.y })
+  S.activeTx = tx
+  S.activeTy = ty
+  rawPkt({ type = 3, flags = flags, value = Cfg.BaitID, px = tx, py = ty, x = me.pos.x, y = me.pos.y })
   S.castStartMs = nowMs()
   S.waiting = true
+  S.needReel = false
   S.phase = "Waiting fish..."
 end
 
@@ -940,6 +971,14 @@ end
 -- =============================================================================
 local function onTankPacket(pkt)
   if S.running and S.waiting and pkt.type == 17 then
+    if S.activeTx and S.activeTy and pkt.x and pkt.y and (pkt.x ~= 0 or pkt.y ~= 0) then
+      local ptx = math.floor(pkt.x / 32)
+      local pty = math.floor(pkt.y / 32)
+      if ptx ~= S.activeTx or math.abs(pty - S.activeTy) > 1 then
+        return false
+      end
+    end
+
     local duration = math.max(0, (nowMs() - S.castStartMs) / 1000.0)
     S.castCount = S.castCount + 1
     S.lastDuration = duration
@@ -951,8 +990,8 @@ local function onTankPacket(pkt)
     end
 
     S.waiting = false
-    S.nextCastAt = nowMs() + Cfg.RecastDelayMs
-    S.phase = "Recasting..."
+    S.needReel = true
+    S.phase = "Reeling..."
     if Cfg.EnableWebhook and (S.castCount % Cfg.WebhookEveryN == 0) then
       S.reqWebhook = true
     end
@@ -1007,6 +1046,9 @@ local function onWorldChanged(current, _previous)
   if (not current or current == "") and S.running and Cfg.AutoReconnect then
     S.joinReq = true
     S.waiting = false
+    S.needReel = false
+    S.activeTx = nil
+    S.activeTy = nil
   end
 end
 
@@ -1030,7 +1072,13 @@ local function refreshUI()
 
   pcall(UI.Set, "ui_meta", { text = S.name .. " (" .. S.userID .. ") | " .. (S.running and "RUNNING" or "STOPPED") .. dirtyTag })
   pcall(UI.Set, "ui_live", { text = string.format("%s | %s | Casts: %d", S.phase, wn, S.castCount) })
-  pcall(UI.Set, "ui_bait", { text = string.format("Bait: %s (%d) | Stock: %d", itemName(Cfg.BaitID), Cfg.BaitID, invCount(Cfg.BaitID, false)) })
+  local tx, ty = S.activeTx, S.activeTy
+  if not tx or not ty then tx, ty = getTargetTile() end
+  local tgtStr = tx and string.format("(%d, %d)", tx, ty) or "(-, -)"
+  pcall(UI.Set, "ui_bait", {
+    text = string.format("Bait: %s (%d) | Stock: %d | Target: %s",
+      itemName(Cfg.BaitID), Cfg.BaitID, invCount(Cfg.BaitID, false), tgtStr),
+  })
   pcall(UI.Set, "ui_stats", { text = string.format("Last: %.2fs | Fastest: %.2fs | Avg: %.2fs", S.lastDuration, fastest, avg) })
 
   for i = 1, 5 do
@@ -1240,6 +1288,9 @@ while true do
     if not S.running then
       S.running = true
       S.waiting = false
+      S.needReel = false
+      S.activeTx = nil
+      S.activeTy = nil
       S.nextCastAt = 0
       S.joinReq = false
       S.reconnTry = 0
@@ -1265,6 +1316,9 @@ while true do
     if S.running then
       S.running = false
       S.waiting = false
+      S.needReel = false
+      S.activeTx = nil
+      S.activeTy = nil
       S.joinReq = false
       Store.flushIfDue(true)
       pcall(EditToggle, "Ghost Fly", false)
@@ -1350,6 +1404,9 @@ while true do
     if (not inWorld() or S.joinReq) and targetWorld ~= "" then
       S.joinReq = false
       S.waiting = false
+      S.needReel = false
+      S.activeTx = nil
+      S.activeTy = nil
       if S.wasInWorld then
         S.wasInWorld = false
         say("`9Disconnected - reconnecting to " .. targetWorld)
@@ -1387,10 +1444,13 @@ while true do
 
   if S.running and inWorld() then
     local t = nowMs()
-    if S.waiting then
+    if S.needReel then
+      reelFish()
+    elseif S.waiting then
       if (t - S.castStartMs) >= (Cfg.CastTimeoutSec * 1000) then
         say("`9Cast timeout (" .. Cfg.CastTimeoutSec .. "s), recasting...")
         S.waiting = false
+        S.needReel = false
         S.nextCastAt = t + Cfg.RecastDelayMs
       end
     elseif t >= S.nextCastAt then

@@ -21,37 +21,53 @@ local WEBHOOK_USERNAME   = "Crime — Hyenavia × Mallow"
 local WIN = "crime_hyenavia_cgt"
 local MAX_VILLAIN_ROWS = 10
 
-local VILLAIN_DATA = {
-  ["Almighty Seth"]    = { 2326, 2328 },
-  ["Devil Ham"]        = { 2310, 2316, 2328 },
-  ["Professor Pummel"] = { 2294, 2296, 2304 },
-  ["Shockinator"]      = { 2324, 2326 },
-  ["Z. Everett Koop"]  = { 2294, 2296 },
-  ["Big Bertha"]       = { 2294, 2300 },
-  ["Paddy O. Malice"]  = { 2294, 2300 },
-  ["The Harvester"]    = { 2316 },
-  ["Pine-Fresh"]       = { 2292, 2294, 2296, 2298, 2300 },
-  ["Bunny Barko"]      = { 2292, 2294, 2300 },
-  ["El Peligro"]       = { 2316, 2310 },
-  ["Jimmy Snow"]       = { 2298, 2300 },
-  ["H.R. Geiger"]      = { 2292, 2298 },
-  ["Kat 5"]            = { 2308, 2338 },
-  ["Ms. Terry"]        = { 2308, 2314 },
-  ["Dragon Hand"]      = { 2308, 2314 },
-  ["Dr. Destructo"]    = { 2310, 2316 },
-  ["Generic Thug 17"]  = { 2292, 2298, 2296 },
+local CARD_POOLS = {
+  fire      = { 2292, 2294, 2296, 2298, 2300 },
+  ice       = { 2308, 2310, 2312, 2314, 2316 },
+  muscle    = { 2320, 2322, 2324, 2326, 2328 },
+  lightning = { 2332, 2334, 2336, 2338, 2340 },
+  all       = {
+    2292, 2294, 2296, 2298, 2300,
+    2308, 2310, 2312, 2314, 2316,
+    2320, 2322, 2324, 2326, 2328,
+    2332, 2334, 2336, 2338, 2340,
+    2330, 2342,
+  },
 }
 
-local RANDOM_CARDS = { 2304, 2330, 2342, 2328, 2316 }
+local VILLAIN_DATA = {
+  ["The Firebug"]      = { play = { 2316, 2308 }, bait = "any" },
+  ["Jimmy Snow"]       = { play = { 2334, 2332 }, bait = "any" },
+  ["Big Bertha"]       = { play = { 2300, 2294 }, bait = "any" },
+  ["Shockinator"]      = { play = { 2324, 2326 }, bait = "any" },
+  ["Generic Thug 17"]  = { play = { 2294, 2296 }, bait = "lightning" },
+  ["Professor Pummel"] = { play = { 2294, 2296 }, bait = "any" },
+  ["Dragon Hand"]      = { play = { 2326, 2328 }, bait = "ice" },
+  ["Kat 5"]            = { opener = 2336, play = { 2332, 2334 }, bait = "any" },
+  ["Z. Everett Koop"]  = { play = { 2294, 2296 }, bait = "lightning" },
+  ["Dr. Destructo"]    = { play = { 2310, 2316 }, bait = "muscle" },
+  ["Almighty Seth"]    = { play = { 2326, 2328 }, bait = "ice" },
+  ["Devil Ham"]        = { play = { 2310, 2316 }, bait = "lightning" },
+  ["Bunny Barko"]      = { play = { 2294, 2300 }, bait = "lightning" },
+  ["El Peligro"]       = { play = { 2310, 2316 }, bait = "muscle" },
+  ["Pine-Fresh"]       = { play = { 2326, 2328 }, bait = "ice" },
+  ["Ms. Terry"]        = { play = { 2322, 2294, 2338, 2316, 2328 }, bait = "any" },
+  ["H.R. Geiger"]      = { opener = 2336, play = { 2334, 2328, 2296, 2338 }, bait = "any" },
+  ["Paddy O Malice"]   = { play = { 2328, 2300, 2294, 2316 }, bait = "lightning" },
+  ["The Harvester"]    = { play = { 2310, 2316 }, extra = { 2320, 2322, 2326 }, bait = "muscle" },
+}
 
 -- =============================================================================
 -- DEFAULT CONFIG SCHEMA
 -- =============================================================================
 local Cfg = {
   CardDelayMs      = 300,
-  StartWaitMs      = 2500,
+  StartWaitMs      = 3000,
   BetweenBattleMs  = 1000,
   BattleTimeoutSec = 45,
+
+  MoveToVillain    = true,
+  WalkDelay        = 150,
 
   AutoReconnect    = false,
   LockWorld        = "",
@@ -87,6 +103,7 @@ local S = {
 
   running          = false,
   isFighting       = false,
+  battleStarted    = false,
   battleWon        = false,
   battleEnded      = false,
   currentAction    = "Idle",
@@ -101,6 +118,7 @@ local S = {
   instIdx          = 1,
   defeatedTotal    = 0,
   lostTotal        = 0,
+  skippedTotal     = 0,
   battlesDone      = 0,
   startTime        = 0,
   sessionWorld     = "",
@@ -123,6 +141,7 @@ local S = {
 
 local Cache = {
   worldT = -1e9, world = nil,
+  invT   = -1e9, inv   = {},
 }
 
 -- =============================================================================
@@ -195,8 +214,114 @@ end
 
 local function normalizeVillainName(raw)
   local clean = stripColors(raw)
-  clean = clean:gsub("!", ""):gsub("%s+", " "):gsub("^%s*(.-)%s*$", "%1")
+  clean = clean:gsub("[!#'%.]", " "):gsub("%s+", " "):gsub("^%s*(.-)%s*$", "%1")
   return clean
+end
+
+local function itemName(id)
+  local n = toint(id)
+  if n <= 0 then return "Invalid ID" end
+  local ok, info = pcall(GetItemInfo, n)
+  if ok and type(info) == "table" and info.id and info.id > 0 and info.name and info.name ~= "" then
+    return info.name
+  end
+  return "ID " .. tostring(n)
+end
+
+local function invCount(id, force)
+  local t = nowMs()
+  if force or (t - Cache.invT) >= 300 then
+    Cache.invT = t
+    local m = {}
+    local ok, list = pcall(GetInventory)
+    if ok and type(list) == "table" then
+      for _, it in ipairs(list) do
+        m[it.id] = (m[it.id] or 0) + (it.amount or 0)
+      end
+    end
+    Cache.inv = m
+  end
+  return Cache.inv[id] or 0
+end
+
+local function rawPkt(p)
+  pcall(SendPacketRaw, false, {
+    type      = p.type or 0,
+    flags     = p.flags or 0,
+    value     = p.value or 0,
+    x         = p.x or 0,
+    y         = p.y or 0,
+    px        = p.px or 0,
+    py        = p.py or 0,
+    extrasize = 0,
+  })
+end
+
+local function myPos()
+  local ok, me = pcall(GetLocal)
+  if ok and type(me) == "table" and me.netid ~= -1 and me.pos then
+    return math.floor((me.pos.x + 10) / 32), math.floor((me.pos.y + 15) / 32)
+  end
+  return nil, nil
+end
+
+local function walkGhost(tx, ty)
+  if not S.running or not inWorld() then return false end
+  local sx, sy = myPos()
+  if not sx then return false end
+  if math.abs(sx - tx) <= 2 and math.abs(sy - ty) <= 2 then return true end
+  local delay = clamp(toint(Cfg.WalkDelay), 100, 1000)
+
+  pcall(EditToggle, "Ghost Fly", true)
+  local cx, cy, rb = sx, sy, 0
+  while math.abs(cx - tx) > 2 or math.abs(cy - ty) > 2 do
+    if not S.running or not inWorld() then
+      pcall(EditToggle, "Ghost Fly", false)
+      return false
+    end
+    if math.abs(cy - ty) > 2 then
+      cy = cy + ((ty > cy) and 1 or -1)
+    elseif math.abs(cx - tx) > 2 then
+      cx = cx + ((tx > cx) and 1 or -1)
+    end
+    rawPkt({ type = 3, flags = 1, value = 0, px = cx, py = cy, x = cx * 32, y = cy * 32 })
+    pcall(SetLocalPos, cx * 32, cy * 32)
+    if not sleepWait(delay, true) then
+      pcall(EditToggle, "Ghost Fly", false)
+      return false
+    end
+    local nx, ny = myPos()
+    if nx and (math.abs(nx - cx) > 2 or math.abs(ny - cy) > 2) then
+      rb = rb + 1
+      cx, cy = nx, ny
+      if rb >= 3 then
+        pcall(EditToggle, "Ghost Fly", false)
+        return false
+      end
+    end
+  end
+  pcall(EditToggle, "Ghost Fly", false)
+  return true
+end
+
+local function moveNearVillain(tx, ty)
+  if not S.running or not inWorld() then return false end
+  local sx, sy = myPos()
+  if not sx then return false end
+  if math.abs(sx - tx) <= 2 and math.abs(sy - ty) <= 2 then return true end
+
+  local okChk, hasPath = pcall(CheckPath, tx, ty)
+  if okChk and hasPath then
+    pcall(FindPath, tx, ty)
+    local t0 = nowMs()
+    while S.running and (nowMs() - t0) < 4000 do
+      local cx, cy = myPos()
+      if cx and math.abs(cx - tx) <= 2 and math.abs(cy - ty) <= 2 then return true end
+      if not sleepWait(150, true) then return false end
+    end
+  end
+
+  return walkGhost(tx, ty)
 end
 
 local function say(msg)
@@ -533,6 +658,7 @@ local function normalizeCfg()
   Cfg.StartWaitMs      = clamp(toint(Cfg.StartWaitMs), 500, 10000)
   Cfg.BetweenBattleMs  = clamp(toint(Cfg.BetweenBattleMs), 200, 10000)
   Cfg.BattleTimeoutSec = clamp(toint(Cfg.BattleTimeoutSec), 10, 180)
+  Cfg.WalkDelay        = clamp(toint(Cfg.WalkDelay), 100, 1000)
   Cfg.LockWorld        = tostring(Cfg.LockWorld or ""):gsub("%s+", ""):upper()
   Cfg.WebhookUrl       = tostring(Cfg.WebhookUrl or ""):gsub("^%s+", ""):gsub("%s+$", "")
   Cfg.WebhookEveryN    = clamp(toint(Cfg.WebhookEveryN), 1, 100)
@@ -691,8 +817,8 @@ function WH.sendStatus(forceNew, syncVerbose)
       },
       {
         name   = "Progress",
-        value  = string.format("Defeated: `%d`\nLost: `%d`\nRemaining: `%d / %d`",
-          S.defeatedTotal, S.lostTotal, remaining, totalInst),
+        value  = string.format("Defeated: `%d`\nLost: `%d`\nSkipped: `%d`\nRemaining: `%d / %d`",
+          S.defeatedTotal, S.lostTotal, S.skippedTotal, remaining, totalInst),
         inline = true,
       },
       {
@@ -847,7 +973,8 @@ local function scanVillains(debugDump)
               if rawName then
                 local cleanName = normalizeVillainName(rawName)
                 for vName in pairs(VILLAIN_DATA) do
-                  if cleanName:find(vName, 1, true) then
+                  local normKey = normalizeVillainName(vName)
+                  if cleanName:find(normKey, 1, true) then
                     S.villainInstances[#S.villainInstances + 1] = { name = vName, x = ct.x, y = ct.y }
                     if not S.villainStats[vName] then
                       S.villainStats[vName] = { total = 0, defeated = 0 }
@@ -869,7 +996,7 @@ local function scanVillains(debugDump)
     S.uniqueVillains[#S.uniqueVillains + 1] = name
   end
   table.sort(S.uniqueVillains, function(a, b)
-    return #VILLAIN_DATA[a] > #VILLAIN_DATA[b]
+    return #VILLAIN_DATA[a].play > #VILLAIN_DATA[b].play
   end)
 
   say(string.format("`2Scan complete: %d unique, %d total villain(s)", #S.uniqueVillains, #S.villainInstances))
@@ -880,34 +1007,78 @@ local function scanVillains(debugDump)
 end
 
 local function buildDeckFor(villainName)
-  local req = VILLAIN_DATA[villainName]
-  if not req then return nil, nil, nil end
-  local requiredCards, deck, usedRandom = {}, {}, {}
-  for _, id in ipairs(req) do
-    requiredCards[#requiredCards + 1] = id
+  local spec = VILLAIN_DATA[villainName]
+  if not spec then return nil, nil, nil, "Unknown villain" end
+
+  invCount(2294, true)
+
+  local deck, seen = {}, {}
+  local function addRequired(id)
+    if not id or seen[id] then return true end
+    if invCount(id, false) <= 0 then
+      return false, "Missing " .. itemName(id) .. " (" .. id .. ")"
+    end
+    seen[id] = true
     deck[#deck + 1] = id
+    return true
   end
-  local idx = 1
-  while #deck < 5 do
-    if idx > #RANDOM_CARDS then idx = 1 end
-    local rc = RANDOM_CARDS[idx]
-    local dup = false
-    for _, ex in ipairs(deck) do
-      if ex == rc then dup = true; break end
-    end
-    if not dup then
-      deck[#deck + 1] = rc
-      usedRandom[#usedRandom + 1] = rc
-    end
-    idx = idx + 1
+
+  if spec.opener then
+    local ok, err = addRequired(spec.opener)
+    if not ok then return nil, nil, nil, err end
   end
-  return deck, requiredCards, usedRandom
+  for _, id in ipairs(spec.play) do
+    local ok, err = addRequired(id)
+    if not ok then return nil, nil, nil, err end
+  end
+  if spec.extra then
+    for _, id in ipairs(spec.extra) do
+      local ok, err = addRequired(id)
+      if not ok then return nil, nil, nil, err end
+    end
+  end
+
+  if #deck < 5 and spec.bait and spec.bait ~= "any" and CARD_POOLS[spec.bait] then
+    for _, id in ipairs(CARD_POOLS[spec.bait]) do
+      if #deck >= 5 then break end
+      if not seen[id] and invCount(id, false) > 0 then
+        seen[id] = true
+        deck[#deck + 1] = id
+      end
+    end
+  end
+
+  if #deck < 5 then
+    for _, id in ipairs(CARD_POOLS.all) do
+      if #deck >= 5 then break end
+      if not seen[id] and invCount(id, false) > 0 then
+        seen[id] = true
+        deck[#deck + 1] = id
+      end
+    end
+  end
+
+  if #deck < 5 then
+    return nil, nil, nil, "Need 5 unique superpower cards in inventory"
+  end
+
+  return deck, spec.play, spec.opener, nil
 end
 
 local function fightInstance(inst, idx, total)
-  local deck, requiredCards, usedRandom = buildDeckFor(inst.name)
+  if Cfg.MoveToVillain then
+    S.currentAction = string.format("Moving to %s (%d,%d)", inst.name, inst.x, inst.y)
+    refreshUI()
+    moveNearVillain(inst.x, inst.y)
+    if not S.running then return false end
+  end
+
+  local deck, playCards, openerCard, err = buildDeckFor(inst.name)
   if not deck then
-    S.currentAction = "Error: no deck for " .. tostring(inst.name)
+    S.skippedTotal = S.skippedTotal + 1
+    S.battlesDone = S.battlesDone + 1
+    S.currentAction = "Skipped " .. inst.name .. ": " .. tostring(err)
+    say("`6" .. S.currentAction)
     return false
   end
 
@@ -915,6 +1086,7 @@ local function fightInstance(inst, idx, total)
   S.currentDeck = deck
   S.currentCard = nil
   S.isFighting = true
+  S.battleStarted = false
   S.battleWon = false
   S.battleEnded = false
   S.currentAction = string.format("Starting %s (%d/%d)", inst.name, idx, total)
@@ -924,13 +1096,33 @@ local function fightInstance(inst, idx, total)
     pkt = pkt .. cardId .. "|1\n"
   end
   SendPacket(2, pkt)
-  if not sleepWait(Cfg.StartWaitMs, true) then
+
+  local waitStart = nowMs()
+  while S.running and not S.battleStarted and not S.battleEnded and (nowMs() - waitStart) < Cfg.StartWaitMs do
+    if not sleepWait(100, true) then break end
+  end
+
+  if not S.running then
     S.isFighting = false
+    return false
+  end
+
+  if not S.battleStarted and not S.battleEnded then
+    S.isFighting = false
+    S.currentCard = nil
+    S.currentDeck = nil
+    S.currentTarget = nil
+    S.skippedTotal = S.skippedTotal + 1
+    S.battlesDone = S.battlesDone + 1
+    S.currentAction = "Did not open: " .. inst.name
+    say("`6Battle did not open for " .. inst.name .. " (range/cooldown/missing card)")
     return false
   end
 
   local battleStart = nowMs()
   local timeoutMs = Cfg.BattleTimeoutSec * 1000
+  local usedOpener = false
+  local turnIdx = 1
   S.currentAction = string.format("Fighting %s (%d,%d)", inst.name, inst.x, inst.y)
 
   while S.running and S.isFighting and not S.battleEnded do
@@ -940,10 +1132,12 @@ local function fightInstance(inst, idx, total)
       break
     end
     local cardToUse
-    if #usedRandom == 0 or math.random() <= 0.80 then
-      cardToUse = requiredCards[math.random(#requiredCards)]
+    if openerCard and not usedOpener then
+      cardToUse = openerCard
+      usedOpener = true
     else
-      cardToUse = usedRandom[math.random(#usedRandom)]
+      cardToUse = playCards[turnIdx]
+      turnIdx = (turnIdx % #playCards) + 1
     end
     S.currentCard = cardToUse
     SendPacket(2,
@@ -952,6 +1146,7 @@ local function fightInstance(inst, idx, total)
   end
 
   S.isFighting = false
+  S.battleStarted = false
   S.currentCard = nil
   S.currentDeck = nil
   S.currentTarget = nil
@@ -994,6 +1189,7 @@ local function onVariant(var)
     end
   end
   if S.running and ev == "OnDialogRequest" and type(v1) == "string" and v1:find("Fighting Crime", 1, true) then
+    S.battleStarted = true
     return true
   end
   if S.running and Cfg.AutoReconnect and ev == "OnConsoleMessage" and type(v1) == "string" then
@@ -1035,14 +1231,14 @@ local function refreshUI()
   local deckStr = S.currentDeck and table.concat(S.currentDeck, ", ") or "-"
   pcall(UI.Set, "ui_deck", { text = "Deck: " .. deckStr .. " | Last Card: " .. tostring(S.currentCard or "-") })
   pcall(UI.Set, "ui_counts", {
-    text = string.format("World: %s | Unique: %d | Total: %d | Won: %d | Lost: %d",
-      wn, #S.uniqueVillains, #S.villainInstances, S.defeatedTotal, S.lostTotal),
+    text = string.format("World: %s | Unique: %d | Total: %d | Won: %d | Lost: %d | Skip: %d",
+      wn, #S.uniqueVillains, #S.villainInstances, S.defeatedTotal, S.lostTotal, S.skippedTotal),
   })
   for i = 1, MAX_VILLAIN_ROWS do
     local name = S.uniqueVillains[i]
     if name then
       local st = S.villainStats[name] or { total = 0, defeated = 0 }
-      local cards = #VILLAIN_DATA[name]
+      local cards = #VILLAIN_DATA[name].play
       pcall(UI.Set, "ui_vrow_" .. i, {
         text = string.format("%d. %s (%d cards) - %d / %d", i, name, cards, st.defeated, st.total),
       })
@@ -1125,6 +1321,9 @@ function UIApp.build()
       field("StartWaitMs",      "Start Battle Wait (ms)", "int")
       field("BetweenBattleMs",  "Between Battles Delay (ms)", "int")
       field("BattleTimeoutSec", "Battle Timeout (s)", "int")
+      UI.Separator(nid("sep"))
+      check("MoveToVillain", "Auto-Move to Villain")
+      field("WalkDelay",     "Walk Delay (ms)", "int")
       UI.Separator(nid("sep"))
       check("AutoReconnect", "Auto-Reconnect")
       field("LockWorld", "Reconnect World (blank=current)", "str_upper")
@@ -1221,7 +1420,9 @@ while true do
         S.instIdx = 1
         S.defeatedTotal = 0
         S.lostTotal = 0
+        S.skippedTotal = 0
         S.battlesDone = 0
+        S.battleStarted = false
         S.startTime = nowSec()
         S.currentAction = "Starting..."
         say("`2Started Auto Crime (" .. #S.villainInstances .. " villains)")
@@ -1237,10 +1438,12 @@ while true do
     if S.running then
       S.running = false
       S.isFighting = false
+      S.battleStarted = false
       S.currentTarget = nil
       S.currentDeck = nil
       S.currentCard = nil
       S.currentAction = "Stopped by user."
+      pcall(EditToggle, "Ghost Fly", false)
       Store.flushIfDue(true)
       say("`4Stopped")
       overlay("`4Crime CGT stopped")
