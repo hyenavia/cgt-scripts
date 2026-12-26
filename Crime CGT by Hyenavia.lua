@@ -9,7 +9,7 @@
 local APP = {
   name    = "Crime CGT",
   author  = "Hyenavia",
-  version = "1.55-r5",
+  version = "1.55-r6",
   prefix  = "crime_",
 }
 
@@ -42,7 +42,7 @@ local VILLAIN_DATA = {
   ["Generic Thug 17"]  = { 2292, 2298, 2296 },
 }
 
-local RANDOM_CARDS = { 2304, 2330, 2342, 2328, 2316 }
+local RANDOM_CARDS = { 2328, 2316, 2294, 2326, 2334 }
 
 local ALL_SUPERPOWER_CARDS = {
   2292, 2294, 2296, 2298, 2300,
