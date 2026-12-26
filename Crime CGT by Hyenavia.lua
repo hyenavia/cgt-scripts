@@ -265,6 +265,44 @@ local function myPos()
   return nil, nil
 end
 
+local function say(msg)
+  local text = tostring(msg)
+  pcall(LogToConsole, "`9[Crime]`0 " .. text)
+  local clean = stripColors(text)
+  if clean ~= "" then
+    pcall(Log, "[Crime CGT] " .. clean)
+  end
+end
+
+local function overlay(msg)
+  pcall(SendVariantList, { [0] = "OnTextOverlay", [1] = tostring(msg) })
+end
+
+local function sleepWait(ms, checkRunning)
+  local rem = math.max(0, toint(ms))
+  while rem > 0 do
+    if checkRunning and not S.running then return false end
+    local chunk = math.min(rem, 100)
+    Sleep(chunk)
+    rem = rem - chunk
+  end
+  return (not checkRunning) or S.running
+end
+
+local function worldInfo(force)
+  local t = nowMs()
+  if force or (t - Cache.worldT) >= 600 then
+    Cache.worldT = t
+    local ok, w = pcall(GetWorld)
+    Cache.world = (ok and type(w) == "table" and w.name and w.name ~= "") and w or nil
+  end
+  return Cache.world
+end
+
+local function inWorld()
+  return worldInfo(false) ~= nil
+end
+
 local function walkGhost(tx, ty)
   if not S.running or not inWorld() then return false end
   local sx, sy = myPos()
@@ -322,44 +360,6 @@ local function moveNearVillain(tx, ty)
   end
 
   return walkGhost(tx, ty)
-end
-
-local function say(msg)
-  local text = tostring(msg)
-  pcall(LogToConsole, "`9[Crime]`0 " .. text)
-  local clean = stripColors(text)
-  if clean ~= "" then
-    pcall(Log, "[Crime CGT] " .. clean)
-  end
-end
-
-local function overlay(msg)
-  pcall(SendVariantList, { [0] = "OnTextOverlay", [1] = tostring(msg) })
-end
-
-local function sleepWait(ms, checkRunning)
-  local rem = math.max(0, toint(ms))
-  while rem > 0 do
-    if checkRunning and not S.running then return false end
-    local chunk = math.min(rem, 100)
-    Sleep(chunk)
-    rem = rem - chunk
-  end
-  return (not checkRunning) or S.running
-end
-
-local function worldInfo(force)
-  local t = nowMs()
-  if force or (t - Cache.worldT) >= 600 then
-    Cache.worldT = t
-    local ok, w = pcall(GetWorld)
-    Cache.world = (ok and type(w) == "table" and w.name and w.name ~= "") and w or nil
-  end
-  return Cache.world
-end
-
-local function inWorld()
-  return worldInfo(false) ~= nil
 end
 
 local function updateIdentity()
