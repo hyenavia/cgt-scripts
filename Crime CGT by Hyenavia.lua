@@ -1065,6 +1065,8 @@ local function buildDeckFor(villainName)
   return deck, spec.play, spec.opener, nil
 end
 
+local refreshUI
+
 local function fightInstance(inst, idx, total)
   if Cfg.MoveToVillain then
     S.currentAction = string.format("Moving to %s (%d,%d)", inst.name, inst.x, inst.y)
@@ -1218,7 +1220,7 @@ local function nid(prefix)
   return prefix .. "_" .. uid
 end
 
-local function refreshUI()
+refreshUI = function()
   local dirtyTag = S.dirtySaveAt and " *" or ""
   local w = worldInfo(false)
   local wn = (w and w.name) or "Lobby"
