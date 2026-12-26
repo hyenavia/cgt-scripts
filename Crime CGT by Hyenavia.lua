@@ -21,41 +21,28 @@ local WEBHOOK_USERNAME   = "Crime — Hyenavia × Mallow"
 local WIN = "crime_hyenavia_cgt"
 local MAX_VILLAIN_ROWS = 10
 
-local CARD_POOLS = {
-  fire      = { 2292, 2294, 2296, 2298, 2300 },
-  ice       = { 2308, 2310, 2312, 2314, 2316 },
-  muscle    = { 2320, 2322, 2324, 2326, 2328 },
-  lightning = { 2332, 2334, 2336, 2338, 2340 },
-  all       = {
-    2292, 2294, 2296, 2298, 2300,
-    2308, 2310, 2312, 2314, 2316,
-    2320, 2322, 2324, 2326, 2328,
-    2332, 2334, 2336, 2338, 2340,
-    2330, 2342,
-  },
+local VILLAIN_DATA = {
+  ["Almighty Seth"]    = { 2326, 2328 },
+  ["Devil Ham"]        = { 2310, 2316, 2328 },
+  ["Professor Pummel"] = { 2294, 2296, 2304 },
+  ["Shockinator"]      = { 2324, 2326 },
+  ["Z. Everett Koop"]  = { 2294, 2296 },
+  ["Big Bertha"]       = { 2294, 2300 },
+  ["Paddy O. Malice"]  = { 2294, 2300 },
+  ["The Harvester"]    = { 2316 },
+  ["Pine-Fresh"]       = { 2292, 2294, 2296, 2298, 2300 },
+  ["Bunny Barko"]      = { 2292, 2294, 2300 },
+  ["El Peligro"]       = { 2316, 2310 },
+  ["Jimmy Snow"]       = { 2298, 2300 },
+  ["H.R. Geiger"]      = { 2292, 2298 },
+  ["Kat 5"]            = { 2308, 2338 },
+  ["Ms. Terry"]        = { 2308, 2314 },
+  ["Dragon Hand"]      = { 2308, 2314 },
+  ["Dr. Destructo"]    = { 2310, 2316 },
+  ["Generic Thug 17"]  = { 2292, 2298, 2296 },
 }
 
-local VILLAIN_DATA = {
-  ["The Firebug"]      = { play = { 2316, 2308 }, bait = "any" },
-  ["Jimmy Snow"]       = { play = { 2334, 2332 }, bait = "any" },
-  ["Big Bertha"]       = { play = { 2300, 2294 }, bait = "any" },
-  ["Shockinator"]      = { play = { 2324, 2326 }, bait = "any" },
-  ["Generic Thug 17"]  = { play = { 2294, 2296 }, bait = "lightning" },
-  ["Professor Pummel"] = { play = { 2294, 2296 }, bait = "any" },
-  ["Dragon Hand"]      = { play = { 2326, 2328 }, bait = "ice" },
-  ["Kat 5"]            = { opener = 2336, play = { 2332, 2334 }, bait = "any" },
-  ["Z. Everett Koop"]  = { play = { 2294, 2296 }, bait = "lightning" },
-  ["Dr. Destructo"]    = { play = { 2310, 2316 }, bait = "muscle" },
-  ["Almighty Seth"]    = { play = { 2326, 2328 }, bait = "ice" },
-  ["Devil Ham"]        = { play = { 2310, 2316 }, bait = "lightning" },
-  ["Bunny Barko"]      = { play = { 2294, 2300 }, bait = "lightning" },
-  ["El Peligro"]       = { play = { 2310, 2316 }, bait = "muscle" },
-  ["Pine-Fresh"]       = { play = { 2326, 2328 }, bait = "ice" },
-  ["Ms. Terry"]        = { play = { 2322, 2294, 2338, 2316, 2328 }, bait = "any" },
-  ["H.R. Geiger"]      = { opener = 2336, play = { 2334, 2328, 2296, 2338 }, bait = "any" },
-  ["Paddy O Malice"]   = { play = { 2328, 2300, 2294, 2316 }, bait = "lightning" },
-  ["The Harvester"]    = { play = { 2310, 2316 }, extra = { 2320, 2322, 2326 }, bait = "muscle" },
-}
+local RANDOM_CARDS = { 2304, 2330, 2342, 2328, 2316 }
 
 -- =============================================================================
 -- DEFAULT CONFIG SCHEMA
@@ -996,7 +983,7 @@ local function scanVillains(debugDump)
     S.uniqueVillains[#S.uniqueVillains + 1] = name
   end
   table.sort(S.uniqueVillains, function(a, b)
-    return #VILLAIN_DATA[a].play > #VILLAIN_DATA[b].play
+    return #VILLAIN_DATA[a] > #VILLAIN_DATA[b]
   end)
 
   say(string.format("`2Scan complete: %d unique, %d total villain(s)", #S.uniqueVillains, #S.villainInstances))
@@ -1007,62 +994,42 @@ local function scanVillains(debugDump)
 end
 
 local function buildDeckFor(villainName)
-  local spec = VILLAIN_DATA[villainName]
-  if not spec then return nil, nil, nil, "Unknown villain" end
+  local req = VILLAIN_DATA[villainName]
+  if not req then return nil, nil, nil, "Unknown villain" end
 
   invCount(2294, true)
 
-  local deck, seen = {}, {}
-  local function addRequired(id)
-    if not id or seen[id] then return true end
+  local requiredCards, deck, usedRandom, seen = {}, {}, {}, {}
+  for _, id in ipairs(req) do
     if invCount(id, false) <= 0 then
-      return false, "Missing " .. itemName(id) .. " (" .. id .. ")"
+      return nil, nil, nil, "Missing " .. itemName(id) .. " (" .. id .. ")"
     end
-    seen[id] = true
+    requiredCards[#requiredCards + 1] = id
     deck[#deck + 1] = id
-    return true
+    seen[id] = true
   end
 
-  if spec.opener then
-    local ok, err = addRequired(spec.opener)
-    if not ok then return nil, nil, nil, err end
-  end
-  for _, id in ipairs(spec.play) do
-    local ok, err = addRequired(id)
-    if not ok then return nil, nil, nil, err end
-  end
-  if spec.extra then
-    for _, id in ipairs(spec.extra) do
-      local ok, err = addRequired(id)
-      if not ok then return nil, nil, nil, err end
+  for _, rc in ipairs(RANDOM_CARDS) do
+    if #deck >= 5 then break end
+    if not seen[rc] and invCount(rc, false) > 0 then
+      seen[rc] = true
+      deck[#deck + 1] = rc
+      usedRandom[#usedRandom + 1] = rc
     end
   end
 
-  if #deck < 5 and spec.bait and spec.bait ~= "any" and CARD_POOLS[spec.bait] then
-    for _, id in ipairs(CARD_POOLS[spec.bait]) do
-      if #deck >= 5 then break end
-      if not seen[id] and invCount(id, false) > 0 then
-        seen[id] = true
-        deck[#deck + 1] = id
-      end
+  local idx = 1
+  while #deck < 5 and idx <= #RANDOM_CARDS do
+    local rc = RANDOM_CARDS[idx]
+    if not seen[rc] then
+      seen[rc] = true
+      deck[#deck + 1] = rc
+      usedRandom[#usedRandom + 1] = rc
     end
+    idx = idx + 1
   end
 
-  if #deck < 5 then
-    for _, id in ipairs(CARD_POOLS.all) do
-      if #deck >= 5 then break end
-      if not seen[id] and invCount(id, false) > 0 then
-        seen[id] = true
-        deck[#deck + 1] = id
-      end
-    end
-  end
-
-  if #deck < 5 then
-    return nil, nil, nil, "Need 5 unique superpower cards in inventory"
-  end
-
-  return deck, spec.play, spec.opener, nil
+  return deck, requiredCards, usedRandom, nil
 end
 
 local refreshUI
@@ -1075,7 +1042,7 @@ local function fightInstance(inst, idx, total)
     if not S.running then return false end
   end
 
-  local deck, playCards, openerCard, err = buildDeckFor(inst.name)
+  local deck, requiredCards, usedRandom, err = buildDeckFor(inst.name)
   if not deck then
     S.skippedTotal = S.skippedTotal + 1
     S.battlesDone = S.battlesDone + 1
@@ -1123,8 +1090,6 @@ local function fightInstance(inst, idx, total)
 
   local battleStart = nowMs()
   local timeoutMs = Cfg.BattleTimeoutSec * 1000
-  local usedOpener = false
-  local turnIdx = 1
   S.currentAction = string.format("Fighting %s (%d,%d)", inst.name, inst.x, inst.y)
 
   while S.running and S.isFighting and not S.battleEnded do
@@ -1134,12 +1099,10 @@ local function fightInstance(inst, idx, total)
       break
     end
     local cardToUse
-    if openerCard and not usedOpener then
-      cardToUse = openerCard
-      usedOpener = true
+    if #usedRandom == 0 or math.random() <= 0.80 then
+      cardToUse = requiredCards[math.random(#requiredCards)]
     else
-      cardToUse = playCards[turnIdx]
-      turnIdx = (turnIdx % #playCards) + 1
+      cardToUse = usedRandom[math.random(#usedRandom)]
     end
     S.currentCard = cardToUse
     SendPacket(2,
@@ -1240,7 +1203,7 @@ refreshUI = function()
     local name = S.uniqueVillains[i]
     if name then
       local st = S.villainStats[name] or { total = 0, defeated = 0 }
-      local cards = #VILLAIN_DATA[name].play
+      local cards = #VILLAIN_DATA[name]
       pcall(UI.Set, "ui_vrow_" .. i, {
         text = string.format("%d. %s (%d cards) - %d / %d", i, name, cards, st.defeated, st.total),
       })
