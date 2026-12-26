@@ -72,6 +72,22 @@
       "desc": "All-in-one converter: Gems->DL/BGL, PGems/Tax->UWS, Tax->GToken & Activity Shop purchase.",
       "client": "cgt",
       "url": "https://raw.githubusercontent.com/hyenavia/cgt-scripts/main/Converter%20CGT%20by%20Hyenavia.lua"
+    },
+    {
+      "slug": "mass_item_cgt",
+      "name": "Mass Item",
+      "tag": "v1.55",
+      "desc": "PTHT <-> PNB seed farming rotation & 2-Magplant Auto Splice + Harvest (no UWS) with Live PATCH webhook.",
+      "client": "cgt",
+      "url": "https://raw.githubusercontent.com/hyenavia/cgt-scripts/main/Mass%20Item%20by%20Hyenavia.lua"
+    },
+    {
+      "slug": "ptht_cgt",
+      "name": "PTHT CGT",
+      "tag": "v1.55",
+      "desc": "2-Account Vertical MRAY PTHT (Acc 1 PT+UWS+2-Pass HT / Acc 2 Chase-Overlap PT Only) with manual Magplant remote, Take UWS & Dual Webhook (Cheater timestamp).",
+      "client": "cgt",
+      "url": "https://raw.githubusercontent.com/hyenavia/cgt-scripts/main/PTHT%20CGT%20by%20Hyenavia.lua"
     }
   ]
 }
