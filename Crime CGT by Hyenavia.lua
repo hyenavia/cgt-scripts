@@ -9,7 +9,7 @@
 local APP = {
   name    = "Crime CGT",
   author  = "Hyenavia",
-  version = "1.55 Preview",
+  version = "1.55-r5",
   prefix  = "crime_",
 }
 
@@ -1095,7 +1095,7 @@ local function fightInstance(inst, idx, total)
     S.skippedTotal = S.skippedTotal + 1
     S.battlesDone = S.battlesDone + 1
     S.currentAction = "Did not open: " .. inst.name
-    say("`6Battle did not open for " .. inst.name .. " (range/cooldown/missing card)")
+    say("`6Battle did not open for " .. inst.name .. " [deck=" .. table.concat(deck, ",") .. "] (range/cooldown/missing card)")
     return false
   end
 
@@ -1164,7 +1164,7 @@ local function onVariant(var)
       return false
     end
   end
-  if S.running and ev == "OnDialogRequest" and type(v1) == "string" and v1:find("Fighting Crime", 1, true) then
+  if S.running and ev == "OnDialogRequest" and type(v1) == "string" and (v1:find("Fighting Crime", 1, true) or v1:find("crimewave", 1, true)) then
     S.battleStarted = true
     return true
   end
